@@ -36,12 +36,13 @@ function harness(overrides={}){
   return {t,ui,ctx,actions,timers,gl};
 }
 
-test('SMOKE, VEIL, vertex shader, spectra, recipe algorithm and defaults remain byte-identical',()=>{
+test('HALO, PRISM, vertex shader, spectra, recipe algorithm, uniforms and defaults remain byte-identical',()=>{
   const {t}=harness();
   const baseline={
     VERT:'a5bb13f3968d0a43b2fee98347cf87464b08b8a984cc27772931ecf0bebbd4dd',
-    SMOKE_FRAG:'39eca8d9d7353bbdaf50648909b1da2484060f5f39687fce4af0f4bc8a1386c9',
-    VEIL_FRAG:'d33b00c4f3488d910e9d8568c232920dcf0ecfb6fd5964424cec97a059af7322',
+    HALO_FRAG:'ab82c945686c1b27ce65703008041419e7b11c31c48bd82c92f0bfc202c62732',
+    PRISM_FRAG:'7f95a39041f361e0d1c8a7f8667077d4f1cf3fc5f07d6230d2e33ac2c4862d39',
+    setUniforms:'4ace6f27a9b53c4854fe15c8a4ddcbbb6a9073c0e50c37e71972f84583ca5880',
     SPECTRA:'a64373da2e8e14cc954594b670430665ebcc92fbd6be282c3c911a947846002e',
     makeRecipe:'755a8617b183e92334693e1108f74bd881485f7fba4a12d5a180cf2aba849bba',
     defaults:'52da17f29f14f714b841b0af789c311ebea633cbbe94da7ee211fa7dbebe6cc3'
@@ -135,7 +136,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.5','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.6','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -149,8 +150,8 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
 test('VEIL and SMOKE retain distinct material fields and fixed photo sampling',()=>{
   const {t}=harness();
   assert.match(t.SMOKE_FRAG,/float smokeTrail\(/);
-  assert.match(t.VEIL_FRAG,/vec3 interferenceGain\(/);
-  assert.doesNotMatch(t.SMOKE_FRAG,/interferenceGain/);
+  assert.match(t.VEIL_FRAG,/vec3 transmittedTint\(/);
+  assert.doesNotMatch(t.SMOKE_FRAG,/transmittedTint/);
   assert.doesNotMatch(t.VEIL_FRAG,/smokeTrail/);
   for(const shader of [t.SMOKE_FRAG,t.VEIL_FRAG]){
     const main=shader.slice(shader.lastIndexOf('void main()'));
@@ -164,7 +165,7 @@ test('VEIL and SMOKE retain distinct material fields and fixed photo sampling',(
   }
 });
 
-test('HALO and PRISM receive existing recipe families and palettes, without changing SMOKE and VEIL uniform values',()=>{
+test('HALO and PRISM receive existing recipe families and palettes, without changing the uniform bindings',()=>{
   const {t}=harness();
   for(const mode of ['HALO','PRISM','SMOKE','VEIL']){
     t.APP.mode=mode;t.APP.recipe=t.makeRecipe(mode);
@@ -186,4 +187,23 @@ test('HALO retains the original profile and PRISM separates projected light only
   assert.match(main,/vec3 base=tex\(uv\)/);
   assert.doesNotMatch(main,/texM\(|vec3 refr/);
   assert.match(main,/softHighlight\(uv[+-]v[0-2]/);
+});
+
+test('VEIL uses continuous transmission without geometric masks or wrapped color phase',()=>{
+  const {t}=harness();
+  const shader=t.VEIL_FRAG.replace(/\/\/[^\n]*/g,'');
+  assert.doesNotMatch(shader,/\b(?:arcGlow|interferenceGain|spectralColor|fold0|lensC0)\b/);
+  assert.match(shader,/vec3 veilPalette\(/);
+  assert.match(shader,/vec3 transmittedTint\(/);
+  const colors=shader.slice(shader.indexOf('vec3 veilPalette'),shader.indexOf('void main()'));
+  assert.doesNotMatch(colors,/\bfract\s*\(/);
+  assert.doesNotMatch(shader,/\bphase\s*=\s*fract\s*\(/);
+});
+
+test('SMOKE keeps a smooth density response and a continuous color seam',()=>{
+  const {t}=harness();
+  assert.match(t.SMOKE_FRAG,/float density=\(1\.0-exp\(/);
+  assert.match(t.SMOKE_FRAG,/vec3 trans=exp\(/);
+  assert.match(t.SMOKE_FRAG,/vec3 seam=mix\(uC3,uC0,\.5\)/);
+  assert.doesNotMatch(t.SMOKE_FRAG,/\bphase\s*=\s*fract\s*\(/);
 });
