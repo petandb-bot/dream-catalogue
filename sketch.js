@@ -3,7 +3,7 @@
 window.DC_SCRIPT_LOADED = true;
 
 const APP = {
-  version: '0.2.8.3',
+  version: '0.2.8.4',
   mode: 'HALO',
   params: { light: 70, atmosphere: 82, color: 90, sourceColor: 18 },
   recipe: null,
@@ -498,21 +498,30 @@ float fbm4(vec2 p){float v=0.0,a=.52;mat2 m=mat2(1.57,1.11,-1.11,1.57);for(int i
 float ridge(float x){return 1.0-abs(2.0*x-1.0);}
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
 float blob(vec2 uv,vec2 c,vec2 size,float a){vec2 q=rot2(uv-c,a)/max(size,vec2(.001));return exp(-dot(q,q)*2.05);}
-float edge(vec2 uv,float px){vec2 dx=vec2(px,0),dy=vec2(0,px);float ex=abs(lum(texM(uv+dx))-lum(texM(uv-dx)));float ey=abs(lum(texM(uv+dy))-lum(texM(uv-dy)));return sat((ex+ey)*1.92);}
-float bright(vec2 uv,float t){float y=lum(texM(uv));return smoothstep(t-.06,t+.08,y)*sat((y-t+.09)/(1.08-t));}
-vec3 sampleBlur5(vec2 uv,vec2 r){vec3 s=texM(uv)*.36;s+=texM(uv+r*vec2(1,0))*.16;s+=texM(uv-r*vec2(1,0))*.16;s+=texM(uv+r*vec2(0,1))*.16;s+=texM(uv-r*vec2(0,1))*.16;return s;}
+// 元画像の細部ではなく、周辺の光量だけを抽出する。距離は画像の短辺に合わせる。
+float diffuseLight(vec2 uv,float radius){
+  vec2 r=radius*min(uResolution.x,uResolution.y)/uResolution;
+  float s=lum(texM(uv))*.12;
+  s+=lum(texM(uv+r*vec2(1,0)))*.12;s+=lum(texM(uv-r*vec2(1,0)))*.12;
+  s+=lum(texM(uv+r*vec2(0,1)))*.12;s+=lum(texM(uv-r*vec2(0,1)))*.12;
+  s+=lum(texM(uv+r*vec2(.64,.64)))*.10;s+=lum(texM(uv-r*vec2(.64,.64)))*.10;
+  s+=lum(texM(uv+r*vec2(.64,-.64)))*.10;s+=lum(texM(uv+r*vec2(-.64,.64)))*.10;
+  return s;
+}
 vec3 softShoulder(vec3 c){return c/(vec3(1.0)+max(c-vec3(.72),vec3(0.0))*.90);}
 float grain(vec2 uv){return hash21(floor(uv*uResolution)+uSeed*17.0)-.5;}
 vec3 spectralColor(float t){t=fract(t);vec3 rb=.56+.44*cos(6.2831853*(t+vec3(.00,.67,.33)));vec3 a=mix(uC0,uC1,smoothstep(.00,.48,t));vec3 b=mix(uC2,uC3,smoothstep(.52,1.00,t));vec3 pal=mix(a,b,smoothstep(.28,.72,t));return clamp(mix(pal,rb,.18+.22*uColor),0.0,1.12);}
 vec3 sourceColorRecovery(vec3 base,vec3 processed){float keep=sat(uSourceColor);keep=keep*keep*(3.0-2.0*keep);float yp=max(lum(processed),.002),yb=max(lum(base),.018);vec3 src=clamp(base*(yp/yb),0.0,1.30);vec3 pc=processed-vec3(yp);vec3 sc=src-vec3(lum(src));return clamp(vec3(yp)+mix(pc,sc,keep),0.0,1.30);}
 vec3 smokeGrade(vec3 base){float y=lum(base);vec3 cool=vec3(.92,.97,1.04),warm=vec3(1.03,.99,.94);vec3 gain=mix(cool,warm,uR0.y);vec3 q=base*mix(vec3(1.0),gain,.05+.11*uColor);float yy=max(lum(q),.002);q*=max(y,.004)/yy;return sourceColorRecovery(base,q);}
-float smokeTrail(vec2 uv,vec2 origin,float width,float height,float wind,float phase){float rise=(origin.y-uv.y)/max(height,.06);float active=smoothstep(-.08,.04,rise)*(1.0-smoothstep(.96,1.28,rise));float drift=(fbm4(vec2(rise*.88,phase*4.1)+12.0)-.5)*width*.92;float curl=sin(rise*6.0+phase*6.2831+fbm4(vec2(rise*1.4,phase*8.0))*2.2);float center=origin.x+wind*rise+curl*width*.22+drift;float w=width*(.38+max(rise,0.0)*1.02)*(.82+.18*sin(rise*8.0+phase*3.0));float xn=(uv.x-center)/max(abs(w),.014);vec2 p=vec2(xn*.62,rise*1.12);float macro=fbm4(p*.82+phase*19.0);float inner=fbm4(p*1.66+phase*31.0);float body=exp(-xn*xn*1.18)*active;float billow=smoothstep(.20,.78,macro*.62+inner*.38);return body*(.28+.72*billow);}
+float smokeTrail(vec2 uv,vec2 origin,float width,float height,float wind,float phase){float rise=(origin.y-uv.y)/max(height,.06);float active=smoothstep(-.16,.10,rise)*(1.0-smoothstep(.78,1.37,rise));float drift=(fbm4(vec2(rise*.88,phase*4.1)+12.0)-.5)*width*.92;float curl=sin(rise*6.0+phase*6.2831+fbm4(vec2(rise*1.4,phase*8.0))*2.2);float center=origin.x+wind*rise+curl*width*.22+drift;float w=width*(.56+max(rise,0.0)*.93)*(.91+.09*sin(rise*6.0+phase*3.0));float xn=(uv.x-center)/max(abs(w),.014);vec2 p=vec2(xn*.62,rise*1.12);float macro=fbm4(p*.82+phase*19.0);float inner=fbm4(p*1.66+phase*31.0);float body=exp(-xn*xn*1.18)*active;float billow=smoothstep(.12,.86,macro*.77+inner*.23);return body*(.42+.58*billow);}
 float beam(vec2 uv,vec2 origin,float angle,float width,float falloff){vec2 q=rot2(uv-origin,-angle);float fwd=smoothstep(-.08,.05,q.x);float w=max(.010,width+max(q.x,0.0)*.10);return fwd*exp(-(q.y*q.y)/(w*w))*exp(-max(q.x,0.0)*falloff);}
 `;
 
 const SMOKE_FRAG = SMOKE_COMMON + `
 void main(){
-  vec2 uv=vTexCoord;vec2 px=vec2(1.0)/uResolution;vec3 base=texM(uv);vec3 graded=smokeGrade(base);
+  vec2 uv=vTexCoord;vec3 base=texM(uv);
+  if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
+  vec3 graded=smokeGrade(base);
 
   vec2 o0=vec2(mix(.00,.24,uH0.y),mix(.88,1.10,uH0.z));
   vec2 o1=vec2(mix(.18,.46,uH1.x),mix(.84,1.08,uH1.y));
@@ -525,47 +534,46 @@ void main(){
   float macro=fbm4(uv*.64+vec2(uSeed*.010,7.4));float inner=fbm4(uv*1.92+vec2(uSeed*.018,31.7));
   float curl=fbm4(rot2(uv-.5,(uR2.x-.5)*1.4)*vec2(.92,1.58)+vec2(22.0,uSeed*.014));
   float raw=(t0*1.12+t1*.98+t2*.86+t3*.62)*(.76+.40*macro);
-  float hollow=smoothstep(.62,.88,fbm4(uv*1.18+vec2(44.0,uSeed*.012)));raw*=1.0-hollow*.42;
+  float hollow=smoothstep(.48,.93,fbm4(uv*1.18+vec2(44.0,uSeed*.012)));raw*=1.0-hollow*.30;
   float floorFog=blob(uv,vec2(mix(.16,.84,uR1.x),mix(.84,1.00,uR1.y)),vec2(mix(.24,.58,uR0.z),mix(.06,.14,uR1.z)),mix(-.30,.30,uR0.y));
   floorFog*=smoothstep(.28,.80,curl)*(.08+.22*uAtmosphere);
-  float density=sat(smoothstep(.035,.74,raw+floorFog*.36)*(.70+1.12*uAtmosphere));
-  density*=.84+.22*inner;
-
-  vec2 refr=vec2(noise2(uv*4.2+vec2(uSeed,4.1))-.5,noise2(uv*4.0+vec2(13.1,uSeed))-.5);
-  refr*=px*mix(1.2,7.6,uAtmosphere)*(density+floorFog*.44);
-  vec3 warped=texM(uv+refr);vec3 blur=sampleBlur5(uv+refr,px*mix(3.0,11.0,uH1.w));
-  vec3 behind=mix(warped,blur,density*(.12+.26*uAtmosphere));
+  // 飽和した煙の柱を作らず、重なりが滑らかに増える密度応答。
+  float density=(1.0-exp(-max(raw+floorFog*.36,0.0)*(.85+1.70*uAtmosphere)))*(.18+.82*uAtmosphere);
+  density*=.88+.12*inner;
+  float illumination=diffuseLight(uv,mix(.025,.052,uH1.w));
 
   float phase=fract(inner*.72+curl*.44+uR2.y);
   vec3 sigma=mix(vec3(1.00,1.025,1.055),vec3(1.045,1.01,.985),.5+.5*sin(phase*6.2831853));
   sigma=mix(sigma,vec3(1.0),.44+.42*uSourceColor);
-  vec3 trans=exp(-sigma*(density*(.78+1.16*uAtmosphere)+floorFog*.28));
+  vec3 trans=exp(-sigma*(density*(.48+.85*uAtmosphere)+floorFog*.20));
   float transY=dot(trans,vec3(.333333));
 
-  vec3 neutral=mix(vec3(.94,.955,.98),vec3(1.00,.985,.955),uR0.y);
-  float ambientScatter=(1.0-transY)*(.34+.30*uAtmosphere);
-  vec3 smoky=behind*trans+neutral*ambientScatter;
-  float whiteCore=pow(density,1.42)*(.045+.105*uAtmosphere);
-  smoky=mix(smoky,vec3(1.0,.995,.985),whiteCore);
+  vec3 neutral=mix(vec3(.88,.94,1.0),vec3(1.0,.965,.895),uR0.y);
+  neutral=mix(neutral,spectralColor(.18+phase*.36),.075*uColor);
+  float ambientScatter=(1.0-transY)*(.19+.45*illumination+.16*sqrt(illumination)+.12*uLight);
+  vec3 smoky=base*trans+neutral*ambientScatter;
+  float whiteCore=pow(density,1.42)*(.018+.048*uAtmosphere)*(.35+.65*illumination);
+  smoky=mix(smoky,neutral,whiteCore);
 
-  float hi=bright(uv,mix(.77,.46,uLight));float e=edge(uv,1.35/uResolution.x);
-  float rim=sat((hi*.76+e*.18)*density)*(.34+.96*uLight);
+  // 輝度の輪郭を抽出しない。光の周囲で蒸気がうっすら明るくなる。
+  float hi=smoothstep(.30,.87,illumination);
+  float rim=hi*density*(.28+.65*uLight);
   vec3 rimCol=mix(vec3(.985,.992,1.0),spectralColor(.16+phase*.38+uR1.w),.10+.16*uColor);
-  smoky+=rimCol*rim*(.18+.34*uLight);
+  smoky+=rimCol*rim*(.10+.20*uLight);
 
   float side=step(.5,uR2.z);vec2 src=vec2(mix(-.12,1.12,side),mix(.10,.76,uR2.w));vec2 aim=vec2(.50,.48)-src;float a=atan(aim.y,aim.x);float spread=mix(.10,.30,uR1.x);
-  float br0=beam(uv,src,a-spread,mix(.010,.026,uH0.w),mix(.30,.72,uR0.x));
-  float br1=beam(uv,src,a,mix(.014,.034,uH1.y),mix(.26,.66,uR1.y));
-  float br2=beam(uv,src,a+spread,mix(.009,.024,uH2.w),mix(.34,.78,uR1.z));
-  float smokeGate=sat(density*.94+floorFog*.42);float rayAmt=uLight*uAtmosphere*smokeGate*(.46+.70*uR2.x);
-  vec3 rayColor0=mix(vec3(1.0,.985,.97),spectralColor(.05+uR0.x),.38+.18*uColor);vec3 rayColor1=mix(vec3(.97,.99,1.0),spectralColor(.43+uR1.x),.38+.18*uColor);vec3 rayColor2=mix(vec3(.99,.98,1.0),spectralColor(.80+uR2.y),.38+.18*uColor);
-  smoky+=rayColor0*br0*rayAmt*.26+rayColor1*br1*rayAmt*.34+rayColor2*br2*rayAmt*.22;
+  float br0=beam(uv,src,a-spread,mix(.036,.080,uH0.w),mix(.30,.72,uR0.x));
+  float br1=beam(uv,src,a,mix(.045,.092,uH1.y),mix(.26,.66,uR1.y));
+  float br2=beam(uv,src,a+spread,mix(.030,.074,uH2.w),mix(.34,.78,uR1.z));
+  float smokeGate=sat(density*.94+floorFog*.42);float rayAmt=uLight*uAtmosphere*smokeGate*(.30+.65*uR2.x)*(.15+.85*sqrt(illumination));
+  vec3 rayColor0=mix(vec3(1.0,.985,.97),spectralColor(.05+uR0.x),.15+.13*uColor);vec3 rayColor1=mix(vec3(.97,.99,1.0),spectralColor(.43+uR1.x),.15+.13*uColor);vec3 rayColor2=mix(vec3(.99,.98,1.0),spectralColor(.80+uR2.y),.15+.13*uColor);
+  smoky+=rayColor0*br0*rayAmt*.065+rayColor1*br1*rayAmt*.085+rayColor2*br2*rayAmt*.055;
 
-  float filament=pow(ridge(inner),8.0)*density*smoothstep(.30,.84,curl);vec3 filCol=mix(vec3(.985,.992,1.0),spectralColor(.30+inner+uR1.w),.12+.16*uColor);
-  smoky+=filCol*filament*(.08+.20*uLight);
+  float filament=pow(ridge(inner),3.0)*density*smoothstep(.15,.90,curl);vec3 filCol=mix(vec3(.985,.992,1.0),spectralColor(.30+inner+uR1.w),.12+.16*uColor);
+  smoky+=filCol*filament*(.018+.042*uLight);
   float shadowPocket=(1.0-smoothstep(.28,.70,curl))*density*uAtmosphere*(.025+.045*uR0.w);smoky*=1.0-shadowPocket;
 
-  float mixMask=sat(density*(.82+.26*uAtmosphere)+floorFog*.22);vec3 outc=mix(graded,smoky,mixMask);
+  float mixMask=sat(density*(.80+.24*uAtmosphere)+floorFog*.15);vec3 outc=mix(graded,smoky,mixMask);
   outc+=vec3(grain(uv)*(.003+.007*uAtmosphere));outc=mix(outc,softShoulder(outc),.46);gl_FragColor=vec4(clamp(outc,0.0,1.0),1.0);
 }
 `;
@@ -601,9 +609,16 @@ float fbm4(vec2 p){float v=0.0,a=.52;mat2 m=mat2(1.57,1.11,-1.11,1.57);for(int i
 float ridge(float x){return 1.0-abs(2.0*x-1.0);}
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
 float blob(vec2 uv,vec2 c,vec2 size,float a){vec2 q=rot2(uv-c,a)/max(size,vec2(.001));return exp(-dot(q,q)*2.10);}
-float edge(vec2 uv,float px){vec2 dx=vec2(px,0),dy=vec2(0,px);float ex=abs(lum(texM(uv+dx))-lum(texM(uv-dx)));float ey=abs(lum(texM(uv+dy))-lum(texM(uv-dy)));return sat((ex+ey)*2.0);}
-float bright(vec2 uv,float t){float y=lum(texM(uv));return smoothstep(t-.06,t+.08,y)*sat((y-t+.09)/(1.08-t));}
-vec3 sampleBlur5(vec2 uv,vec2 r){vec3 s=texM(uv)*.36;s+=texM(uv+r*vec2(1,0))*.16;s+=texM(uv-r*vec2(1,0))*.16;s+=texM(uv+r*vec2(0,1))*.16;s+=texM(uv-r*vec2(0,1))*.16;return s;}
+// 元画像の細部ではなく、周辺の光量だけを抽出する。距離は画像の短辺に合わせる。
+float diffuseLight(vec2 uv,float radius){
+  vec2 r=radius*min(uResolution.x,uResolution.y)/uResolution;
+  float s=lum(texM(uv))*.12;
+  s+=lum(texM(uv+r*vec2(1,0)))*.12;s+=lum(texM(uv-r*vec2(1,0)))*.12;
+  s+=lum(texM(uv+r*vec2(0,1)))*.12;s+=lum(texM(uv-r*vec2(0,1)))*.12;
+  s+=lum(texM(uv+r*vec2(.64,.64)))*.10;s+=lum(texM(uv-r*vec2(.64,.64)))*.10;
+  s+=lum(texM(uv+r*vec2(.64,-.64)))*.10;s+=lum(texM(uv+r*vec2(-.64,.64)))*.10;
+  return s;
+}
 vec3 softShoulder(vec3 c){return c/(vec3(1.0)+max(c-vec3(.72),vec3(0.0))*.90);}
 float grain(vec2 uv){return hash21(floor(uv*uResolution)+uSeed*17.0)-.5;}
 vec3 spectralColor(float t){t=fract(t);vec3 rb=.56+.44*cos(6.2831853*(t+vec3(.00,.67,.33)));vec3 a=mix(uC0,uC1,smoothstep(.00,.48,t));vec3 b=mix(uC2,uC3,smoothstep(.52,1.00,t));vec3 pal=mix(a,b,smoothstep(.28,.72,t));return clamp(mix(pal,rb,.28+.32*uColor),0.0,1.18);}
@@ -615,47 +630,51 @@ float arcGlow(vec2 uv,vec2 center,float radius,float width,float phase){vec2 q=u
 
 const VEIL_FRAG = VEIL_COMMON + `
 void main(){
-  vec2 uv=vTexCoord;vec2 px=vec2(1.0)/uResolution;vec3 base=texM(uv);vec3 graded=veilGrade(base);
+  vec2 uv=vTexCoord;vec3 base=texM(uv);
+  if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
+  vec3 graded=veilGrade(base);
   float ang=mix(-1.05,1.05,uH0.x);vec2 p=rot2(uv-.5,ang);
   float n0=fbm4(p*.50+vec2(uSeed*.010,3.7));float n1=fbm4(p*1.06+vec2(17.3,uSeed*.009));float n2=fbm4(p*2.12+vec2(31.9,uSeed*.013));
-  float broad=smoothstep(.18,.78,n0*.58+n1*.30+n2*.12);
-  float holes=smoothstep(.60,.88,fbm4(p*1.30+vec2(51.0,uSeed*.011)));broad*=1.0-holes*.50;
-  float fold0=pow(ridge(.5+.5*sin(p.x*mix(4.0,8.0,uR0.x)+n0*5.2+uR0.y*6.2831)),8.0);
-  float fold1=pow(ridge(.5+.5*sin((p.x*.54+p.y)*mix(7.0,14.0,uR1.x)-n1*4.1+uR1.y*6.2831)),10.0);
-  float fold2=pow(ridge(.5+.5*sin((p.x*.30-p.y*.84)*mix(10.0,20.0,uR2.x)+n2*3.4+uR2.y*6.2831)),12.0);
-  float membrane=sat((broad*.70+fold0*.28+fold1*.22+fold2*.16)*(.78+1.10*uAtmosphere));
-
-  vec2 flow=vec2(noise2(p*3.0+vec2(uSeed,4.1))-.5,noise2(p*2.8+vec2(17.0,uSeed))-.5);
-  flow+=vec2(fold0-fold1,fold2-fold0)*.24;
-  vec2 disp=flow*px*mix(2.0,13.0,uAtmosphere)*membrane;
-  vec3 refr=texM(uv+disp);vec3 blur=sampleBlur5(uv+disp,px*mix(2.0,9.0,uH2.z));
-  vec3 behind=mix(refr,blur,membrane*(.10+.22*uAtmosphere));
-
-  float phase=fract(broad*1.72+n1*.86+fold0*.28-fold1*.21+uR2.z);
-  vec3 gain=interferenceGain(phase,.18+.54*uColor*membrane);
-  vec3 film=behind*gain;float fy=max(lum(film),.002),by=max(lum(behind),.002);film*=mix(1.0,by/fy,.62);
-  vec3 outc=mix(graded,film,membrane*(.40+.38*uAtmosphere));
+  float broad=smoothstep(.12,.88,n0*.66+n1*.26+n2*.08);
+  float holes=smoothstep(.60,.88,fbm4(p*1.30+vec2(51.0,uSeed*.011)));broad*=1.0-holes*.30;
+  float fold0=pow(ridge(.5+.5*sin(p.x*mix(3.0,6.0,uR0.x)+n0*4.0+uR0.y*6.2831)),3.0);
+  float fold1=pow(ridge(.5+.5*sin((p.x*.54+p.y)*mix(4.0,8.0,uR1.x)-n1*3.2+uR1.y*6.2831)),4.0);
+  float fold2=pow(ridge(.5+.5*sin((p.x*.30-p.y*.84)*mix(6.0,12.0,uR2.x)+n2*2.8+uR2.y*6.2831)),5.0);
+  // 大きな膜の厚さを主役にする。折り目は弱い色の濃淡として残す。
+  float thickness=broad*.87+fold0*.13+fold1*.09+fold2*.055;
+  float membrane=(1.0-exp(-thickness*(.65+1.95*uAtmosphere)))*(.24+.76*uAtmosphere);
+  float illumination=diffuseLight(uv,mix(.022,.047,uH2.z));
+  float phase=fract(broad*1.20+n1*.54+fold0*.12-fold1*.09+uR2.z);
+  vec3 gain=interferenceGain(phase,.065+.60*uColor*membrane);
+  vec3 film=base*gain;float fy=max(lum(film),.002),by=max(lum(base),.002);film*=mix(1.0,by/fy,.78);
+  vec3 outc=mix(graded,film,membrane*(.50+.32*uAtmosphere));
 
   vec2 lensC0=vec2(mix(.12,.88,uR0.w),mix(.14,.86,uR1.w));vec2 lensC1=vec2(mix(.10,.90,uR2.w),mix(.12,.88,uH2.w));
   float lens0=blob(uv,lensC0,vec2(mix(.10,.26,uH1.x),mix(.08,.22,uH1.y)),ang*.7);
   float lens1=blob(uv,lensC1,vec2(mix(.08,.22,uH2.x),mix(.06,.18,uH2.y)),-ang*.8);
-  vec2 ldisp0=(uv-lensC0)*(.035+.055*uAtmosphere)*lens0;vec2 ldisp1=(uv-lensC1)*(.028+.050*uAtmosphere)*lens1;
-  vec3 liquid0=texM(uv-ldisp0+disp*.5);vec3 liquid1=texM(uv+ldisp1-disp*.35);
-  outc=mix(outc,liquid0,lens0*(.20+.22*uAtmosphere));outc=mix(outc,liquid1,lens1*(.16+.20*uAtmosphere));
+  // 元画像のレンズ変形は使わず、同じ領域に淡い反射光を置く。
+  vec3 mist0=mix(vec3(.97,.98,1.0),spectralColor(phase+.22),.19*uColor);
+  vec3 mist1=mix(vec3(1.0,.985,.97),spectralColor(phase+.63),.19*uColor);
+  float lightIn=smoothstep(.12,.85,illumination);
+  outc=mix(outc,mist0,lens0*membrane*lightIn*uLight*.085);
+  outc=mix(outc,mist1,lens1*membrane*lightIn*uLight*.065);
 
-  float crease=sat(fold0*.52+fold1*.42+fold2*.34)*membrane;vec3 creaseGain=interferenceGain(fract(phase+.21+n2*.42),.34+.40*uColor);
-  outc=mix(outc,outc*creaseGain,crease*(.28+.34*uLight));
-  float hi=bright(uv,mix(.78,.46,uLight));float e=edge(uv,1.4/uResolution.x);
-  float pearly=sat((hi*.72+e*.24)*(fold0*.46+fold1*.36+lens0*.28+lens1*.22))*membrane;
-  vec3 pearl=mix(vec3(.98,.99,1.0),spectralColor(.18+phase+uR1.z),.28+.28*uColor);
-  outc+=pearl*pearly*(.10+.28*uLight);
+  float crease=sat(fold0*.42+fold1*.27+fold2*.18)*membrane;
+  vec3 creaseGain=interferenceGain(fract(phase+.21+n2*.22),.12+.30*uColor);
+  outc=mix(outc,outc*creaseGain,crease*(.12+.19*uLight));
+  float hi=smoothstep(.35,.90,illumination);
+  float pearly=hi*(.20+fold0*.20+fold1*.13+lens0*.17+lens1*.12)*membrane;
+  vec3 pearl=mix(vec3(.98,.99,1.0),spectralColor(.18+phase+uR1.z),.21+.19*uColor);
+  outc+=pearl*pearly*(.075+.22*uLight);
 
-  float arc0=arcGlow(uv,lensC0,mix(.14,.48,uH1.w),mix(.005,.018,uR1.z),uSeed*.13);
-  float arc1=arcGlow(uv,lensC1,mix(.10,.40,uH2.w),mix(.004,.014,uR2.x),uSeed*.17+2.0);
-  outc+=spectralColor(.44+phase)*arc0*membrane*(.10+.23*uLight);
-  outc+=spectralColor(.72+phase)*arc1*membrane*(.075+.19*uLight);
+  // 円弧は薄膜の残光として低い強度で溶かし、周期的な線を目立たせない。
+  float arc0=arcGlow(uv,lensC0,mix(.14,.48,uH1.w),mix(.026,.065,uR1.z),uSeed*.13);
+  float arc1=arcGlow(uv,lensC1,mix(.10,.40,uH2.w),mix(.022,.056,uR2.x),uSeed*.17+2.0);
+  outc+=pearl*arc0*membrane*hi*uLight*.035;
+  outc+=mist1*arc1*membrane*hi*uLight*.026;
 
-  float milk=membrane*(.026+.078*uAtmosphere)*(1.0-hi*.48);outc=mix(outc,vec3(1.0),milk);
+  float milk=membrane*(.022+.084*uAtmosphere)*(.48+.52*illumination);
+  outc=mix(outc,mix(vec3(1.0),pearl,.24*uColor),milk);
   outc+=vec3(grain(uv)*(.003+.007*uAtmosphere));outc=softShoulder(outc);gl_FragColor=vec4(clamp(outc,0.0,1.0),1.0);
 }
 `;

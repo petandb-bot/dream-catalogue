@@ -16,3 +16,7 @@ PWA files and icons are included.
 Restores the exact v0.2.8.2 engine source and REVEAL recipes. No visual or control changes.
 Photo loading, export locking and cleanup, PNG delivery fallback, and version-specific PWA caching are hardened.
 Run `node --test tests/stability.test.cjs` for regression checks.
+
+## v0.2.8.4 — Soft Atmospheres
+
+A focused development of SMOKE and VEIL only, retaining their independently generated vapor and membrane fields. SMOKE uses a gradual density response, wider faint illumination and translucent scattering; VEIL favors broad pearlescent color and soft folds over sharp lines. Both retain the original photo coordinates and derive surrounding light only as a scalar luminance field. HALO, PRISM, REVEAL recipes, controls and stability fixes are unchanged.

@@ -36,13 +36,11 @@ function harness(overrides={}){
   return {t,ui,ctx,actions,timers,gl};
 }
 
-test('v0.2.8.2 shaders, spectra, recipe algorithm, uniforms and defaults are byte-identical',()=>{
+test('HALO, PRISM, vertex shader, spectra, recipe algorithm, uniforms and defaults remain byte-identical',()=>{
   const {t}=harness();
   const baseline={
     VERT:'a5bb13f3968d0a43b2fee98347cf87464b08b8a984cc27772931ecf0bebbd4dd',
     HALO_FRAG:'f0cd30872138b39aa8fa0357aa86d213a9960cb99778edbcd2b7e8fa2dde1933',
-    SMOKE_FRAG:'a26515c803c5f9275ac5de69724ed44e6b8f3422d0c7fbef7e717e1015ee40b7',
-    VEIL_FRAG:'34ecf57b3ae45a327ebc9a4d23e523614a4b4eb15c60aa18a166aecc2b988f84',
     PRISM_FRAG:'2df2e33bdc3b5946f5e7e568eff2db255ddd705171ab6d1c95f5d4ee0739b710',
     SPECTRA:'a64373da2e8e14cc954594b670430665ebcc92fbd6be282c3c911a947846002e',
     makeRecipe:'755a8617b183e92334693e1108f74bd881485f7fba4a12d5a180cf2aba849bba',
@@ -138,7 +136,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.3','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.4','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -147,4 +145,22 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   handlers.fetch({request:{method:'GET',url:scope+'unknown.txt'},respondWith:()=>handled=true});assert.equal(handled,false);
   handlers.fetch({request:{method:'GET',url:scope+'sketch.js'},respondWith:p=>promise=p});
   assert.equal((await promise).status,404);assert.deepEqual(put,[]);
+});
+
+test('VEIL and SMOKE retain distinct material fields and fixed photo sampling',()=>{
+  const {t}=harness();
+  assert.match(t.SMOKE_FRAG,/float smokeTrail\(/);
+  assert.match(t.VEIL_FRAG,/vec3 interferenceGain\(/);
+  assert.doesNotMatch(t.SMOKE_FRAG,/interferenceGain/);
+  assert.doesNotMatch(t.VEIL_FRAG,/smokeTrail/);
+  for(const shader of [t.SMOKE_FRAG,t.VEIL_FRAG]){
+    const main=shader.slice(shader.lastIndexOf('void main()'));
+    // The only RGB image sample in main() is the original pixel; neighbors are
+    // converted to scalar illumination, never composited as image details.
+    assert.equal((main.match(/texM\(/g)||[]).length,1);
+    assert.match(main,/vec3 base=texM\(uv\)/);
+    assert.match(shader,/float diffuseLight\(/);
+    assert.match(main,/gl_FragColor=vec4\(base,1.0\);return/);
+    assert.doesNotMatch(main,/sampleBlur|ldisp|vec3 warped/);
+  }
 });
