@@ -20,3 +20,7 @@ Run `node --test tests/stability.test.cjs` for regression checks.
 ## v0.2.8.4 — Soft Atmospheres
 
 A focused development of SMOKE and VEIL only, retaining their independently generated vapor and membrane fields. SMOKE uses a gradual density response, wider faint illumination and translucent scattering; VEIL favors broad pearlescent color and soft folds over sharp lines. Both retain the original photo coordinates and derive surrounding light only as a scalar luminance field. HALO, PRISM, REVEAL recipes, controls and stability fixes are unchanged.
+
+## v0.2.8.5 — Distinct Light
+
+SMOKE and VEIL remain unchanged from v0.2.8.4. HALO adds two film-exposure families while retaining a classic family. PRISM uses separate spectral projections, caustic patches, broad color fans and optical ghosts, without shifting the source RGB. Existing random recipes now drive the light families and palette of both modes. No additional controls.
