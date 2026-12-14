@@ -24,3 +24,7 @@ A focused development of SMOKE and VEIL only, retaining their independently gene
 ## v0.2.8.5 — Distinct Light
 
 SMOKE and VEIL remain unchanged from v0.2.8.4. HALO adds two film-exposure families while retaining a classic family. PRISM uses separate spectral projections, caustic patches, broad color fans and optical ghosts, without shifting the source RGB. Existing random recipes now drive the light families and palette of both modes. No additional controls.
+
+## v0.2.8.6 — Transmitted Light & Vapor
+
+VEIL uses continuous chromatic transmission and diffuse light instead of geometric folds, lenses and arcs. Palette interpolation and light phase no longer introduce abrupt color seams. SMOKE retains its plume field but develops stronger, more layered vapor, scattering and internal density contrasts. Neither mode displaces the source photo. HALO, PRISM, controls, recipes and stability behavior are unchanged.
