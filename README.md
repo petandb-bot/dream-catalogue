@@ -32,3 +32,7 @@ VEIL uses continuous chromatic transmission and diffuse light instead of geometr
 ## v0.2.8.7 — Native Save Routing
 
 Desktop and other non-iOS browsers use standard PNG downloads (the browser controls the destination or save prompt). On iPhone and iPad, SAVE uses the native image-sharing menu when available; choose Save Image to add the PNG to Photos. If user activation expires or sharing is unavailable, the completed PNG remains available in a save dialog with a fresh SAVE TO PHOTOS action, a long-press image preview and DOWNLOAD PNG. The four rendering engines and export resolution are unchanged.
+
+## v0.2.8.8 — Edit Headroom
+
+The existing 0–100 LIGHT, ATMOSPHERE and COLOR controls gain progressive headroom above their initial values (70/82/90). HALO extends glow and off-frame light, PRISM strengthens projected spectral light, SMOKE increases vapor density and scattering, and VEIL strengthens continuous chromatic transmission. Bright regions receive less additional light to limit clipping. Initial and lower settings keep their previous rendering; SOURCE COLOR, recipes, save routing and output dimensions are unchanged.
