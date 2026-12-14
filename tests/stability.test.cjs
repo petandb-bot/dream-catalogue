@@ -36,15 +36,14 @@ function harness(overrides={}){
   return {t,ui,ctx,actions,timers,gl};
 }
 
-test('HALO, PRISM, vertex shader, spectra, recipe algorithm, uniforms and defaults remain byte-identical',()=>{
+test('SMOKE, VEIL, vertex shader, spectra, recipe algorithm and defaults remain byte-identical',()=>{
   const {t}=harness();
   const baseline={
     VERT:'a5bb13f3968d0a43b2fee98347cf87464b08b8a984cc27772931ecf0bebbd4dd',
-    HALO_FRAG:'f0cd30872138b39aa8fa0357aa86d213a9960cb99778edbcd2b7e8fa2dde1933',
-    PRISM_FRAG:'2df2e33bdc3b5946f5e7e568eff2db255ddd705171ab6d1c95f5d4ee0739b710',
+    SMOKE_FRAG:'39eca8d9d7353bbdaf50648909b1da2484060f5f39687fce4af0f4bc8a1386c9',
+    VEIL_FRAG:'d33b00c4f3488d910e9d8568c232920dcf0ecfb6fd5964424cec97a059af7322',
     SPECTRA:'a64373da2e8e14cc954594b670430665ebcc92fbd6be282c3c911a947846002e',
     makeRecipe:'755a8617b183e92334693e1108f74bd881485f7fba4a12d5a180cf2aba849bba',
-    setUniforms:'6df6a4e061b29cc1bcc1a0729a21b6e4c9456cc04e28def972127d5c132242a0',
     defaults:'52da17f29f14f714b841b0af789c311ebea633cbbe94da7ee211fa7dbebe6cc3'
   };
   for(const [key,hash] of Object.entries(baseline)){
@@ -136,7 +135,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.4','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.5','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -163,4 +162,28 @@ test('VEIL and SMOKE retain distinct material fields and fixed photo sampling',(
     assert.match(main,/gl_FragColor=vec4\(base,1.0\);return/);
     assert.doesNotMatch(main,/sampleBlur|ldisp|vec3 warped/);
   }
+});
+
+test('HALO and PRISM receive existing recipe families and palettes, without changing SMOKE and VEIL uniform values',()=>{
+  const {t}=harness();
+  for(const mode of ['HALO','PRISM','SMOKE','VEIL']){
+    t.APP.mode=mode;t.APP.recipe=t.makeRecipe(mode);
+    const values={};
+    t.setUniforms({setUniform:(k,v)=>{values[k]=v;}},420,520,mode);
+    for(const key of ['r0','c0','c1','c2','c3'])assert.deepEqual(values['u'+key.toUpperCase()],t.APP.recipe[key]);
+    if(mode==='SMOKE'||mode==='VEIL')for(const key of ['r1','r2'])assert.deepEqual(values['u'+key.toUpperCase()],t.APP.recipe[key]);
+  }
+});
+test('HALO retains the original profile and PRISM separates projected light only',()=>{
+  const {t}=harness();
+  assert.match(t.HALO_FRAG,/float developed=step\(\.20,uR0.x\)/);
+  assert.match(t.HALO_FRAG,/float leakProfile/);
+  assert.match(t.PRISM_FRAG,/float causticProfile/);
+  assert.match(t.PRISM_FRAG,/float fanProfile/);
+  assert.match(t.PRISM_FRAG,/float ghostProfile/);
+  const main=t.PRISM_FRAG.slice(t.PRISM_FRAG.lastIndexOf('void main()'));
+  assert.equal((main.match(/\btex\(/g)||[]).length,1);
+  assert.match(main,/vec3 base=tex\(uv\)/);
+  assert.doesNotMatch(main,/texM\(|vec3 refr/);
+  assert.match(main,/softHighlight\(uv[+-]v[0-2]/);
 });

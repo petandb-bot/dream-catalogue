@@ -3,7 +3,7 @@
 window.DC_SCRIPT_LOADED = true;
 
 const APP = {
-  version: '0.2.8.4',
+  version: '0.2.8.5',
   mode: 'HALO',
   params: { light: 70, atmosphere: 82, color: 90, sourceColor: 18 },
   recipe: null,
@@ -44,6 +44,11 @@ uniform float uSeed;
 uniform vec4 uH0;
 uniform vec4 uH1;
 uniform vec4 uH2;
+uniform vec4 uR0;
+uniform vec3 uC0;
+uniform vec3 uC1;
+uniform vec3 uC2;
+uniform vec3 uC3;
 
 float sat(float x){return clamp(x,0.0,1.0);} 
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
@@ -57,6 +62,19 @@ float ridge(float x){return 1.0-abs(2.0*x-1.0);}
 float edge(vec2 uv,float px){vec2 dx=vec2(px,0),dy=vec2(0,px);float ex=abs(lum(texM(uv+dx))-lum(texM(uv-dx)));float ey=abs(lum(texM(uv+dy))-lum(texM(uv-dy)));return sat((ex+ey)*2.15);} 
 float bright(vec2 uv,float t){float y=lum(texM(uv));return smoothstep(t-.055,t+.075,y)*sat((y-t+.08)/(1.08-t));}
 float ringBright(vec2 uv,float r,float t){vec2 px=vec2(1.0)/uResolution;vec2 x=vec2(r*px.x,0),y=vec2(0,r*px.y);float s=0.0;s+=bright(uv+x,t);s+=bright(uv-x,t);s+=bright(uv+y,t);s+=bright(uv-y,t);s+=bright(uv+x+y,t);s+=bright(uv+x-y,t);s+=bright(uv-x+y,t);s+=bright(uv-x-y,t);return s*.125;}
+
+// 抽出された光量を滑らかにつなぐ。色や被写体の複製ではなく光だけを混ぜる。
+float softHighlight(vec2 uv,float radius,float threshold){
+  vec2 r=radius*min(uResolution.x,uResolution.y)/uResolution;
+  float s=bright(uv,threshold)*.12;
+  s+=(bright(uv+r*vec2(.28,.09),threshold)+bright(uv+r*vec2(-.21,.24),threshold)
+     +bright(uv+r*vec2(-.12,-.32),threshold)+bright(uv+r*vec2(.22,-.24),threshold))*.09;
+  s+=(bright(uv+r*vec2(.53,.35),threshold)+bright(uv+r*vec2(-.41,.53),threshold)
+     +bright(uv+r*vec2(-.51,-.33),threshold)+bright(uv+r*vec2(.36,-.55),threshold))*.075;
+  s+=(bright(uv+r*vec2(.91,.13),threshold)+bright(uv+r*vec2(.12,.86),threshold)
+     +bright(uv+r*vec2(-.83,-.12),threshold)+bright(uv+r*vec2(-.10,-.91),threshold))*.055;
+  return s;
+}
 vec3 screenBlend(vec3 a,vec3 b){return 1.0-(1.0-a)*(1.0-b);} 
 vec3 softLight(vec3 b,vec3 s){return mix(sqrt(max(b,0.0))*(2.0*s-1.0)+2.0*b*(1.0-s),b-(1.0-2.0*s)*b*(1.0-b),step(.5,s));}
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
@@ -173,6 +191,10 @@ void main(){
   vec3 base=tex(uv);
   float y=lum(base);
   vec2 px=vec2(1.0)/uResolution;
+  // 旧来のHALOを一定割合で残し、新しい感光と光漏れの表現を同じREVEALに混ぜる。
+  float developed=step(.20,uR0.x);
+  float leakProfile=step(.64,uR0.x);
+  float effect=uLight*uAtmosphere;
 
   vec3 graded=filmResponse(base,sat(uColor*1.18));
   graded=sourceColorMix(base,graded);
@@ -182,11 +204,18 @@ void main(){
   float b2=ringBright(uv,mix(8.0,20.0,uH0.z),th-.035);
   float b3=ringBright(uv,mix(24.0,58.0,uH1.w),th-.085);
   float e=edge(uv,2.0/uResolution.x);
+  if(developed>0.0){
+    b1=softHighlight(uv,mix(.008,.015,uH0.y),th);
+    b2=softHighlight(uv,mix(.022,.052,uH0.z),th-.035);
+    b3=softHighlight(uv,mix(.065,.125,uH1.w),th-.085);
+    e=0.0;
+  }
   float halo=sat((b1*.74+b2*.95+b3*.88)*(.78+uLight*1.52)+e*uAtmosphere*.34);
+  if(developed>0.0)halo=sat((b1*.35+b2*.52+b3*.85)*(.25+uLight*.78));
 
   vec3 blurWide=sampleBlur12(uv,px*mix(8.0,24.0,uH0.x));
   float mist=(.06+.18*uAtmosphere)*smoothstep(.02,.82,halo+b3*.8);
-  vec3 outc=mix(graded,blurWide,mist);
+  vec3 outc=mix(graded,blurWide,mist*(1.0-developed));
 
   vec2 o1=vec2(-.12,mix(.10,.90,uH0.x));
   vec2 o2=vec2(mix(.12,.88,uH1.x),- .10);
@@ -202,6 +231,17 @@ void main(){
   vec3 haloCol=mix(cool,warm,uH0.w);
   vec3 rayCol=mix(mix(vec3(.72,.92,1.0),vec3(1.0,.66,.86),uH2.z),vec3(1.0,.92,.62),uH2.w*.34);
 
+  if(developed>0.0){
+    // 局所の光だけを色づけ、感光材の深い色と柔らかい外側のにじみを分離。
+    vec3 innerTint=mix(vec3(1.0,.48,.29),uC2,.44+.40*uR0.w);
+    vec3 outerTint=mix(uC0,uC1,.55+.35*uH2.x);
+    innerTint=mix(vec3(1.0),innerTint,uColor);
+    outerTint=mix(vec3(1.0),outerTint,uColor);
+    outc=screenBlend(outc,min(innerTint*b1*uLight*.48+outerTint*(b2*.48+b3*.87)*uLight,vec3(.84)));
+    haloCol=mix(haloCol,uC3,.62*uColor);
+    rays*=mix(.38,.20,leakProfile);
+    halo*=.54;
+  }
   outc=screenBlend(outc,haloCol*halo*(.28+1.02*uLight));
   outc=screenBlend(outc,rayCol*rays*(.22+.76*uColor));
 
@@ -213,6 +253,23 @@ void main(){
   vec3 leakCol=mix(vec3(.48,.78,1.0),vec3(1.0,.52,.76),uH1.z);
   leakCol=mix(leakCol,vec3(.98,.84,.48),uH2.w*.28);
   outc=screenBlend(outc,leakCol*leakField);
+  if(developed>0.0){
+    // 見えない画面外の光源。直線状の光線ではなく、感光した色の面を端から広げる。
+    vec2 sc=min(uResolution.x,uResolution.y)/uResolution;
+    float side=step(.5,uR0.y);
+    vec2 origin=vec2(mix(-.13,1.13,side),mix(.06,.94,uH2.z));
+    vec2 q=rot2((uv-origin)/sc,(uR0.z-.5)*1.45);
+    vec2 sz=vec2(mix(.40,.85,uH0.z),mix(.38,.76,uH1.w));
+    float spill=exp(-dot(q/sz,q/sz)*1.35);
+    float uneven=.60+.40*fbm(q*.68+vec2(uSeed*.03,7.2));
+    float strength=mix(.23,.88,leakProfile)*(.58+.42*uR0.w);
+    vec3 spillTint=mix(vec3(1.0),mix(uC1,uC3,.58),uColor);
+    outc=screenBlend(outc,spillTint*spill*uneven*effect*strength);
+    // 反対側は補色に近い弱い残光。全面を白くするのではなく偏った露光にする。
+    vec2 other=vec2(1.0-origin.x,1.0-origin.y);
+    float echo=blob(uv,other,vec2(.63,.82),-.45);
+    outc=screenBlend(outc,mix(vec3(.88),uC0,uColor)*echo*effect*strength*.24);
+  }
 
   float g=grain(uv)*(.010+.018*uAtmosphere);
   outc+=vec3(g);
@@ -233,6 +290,11 @@ uniform float uSeed;
 uniform vec4 uH0;
 uniform vec4 uH1;
 uniform vec4 uH2;
+uniform vec4 uR0;
+uniform vec3 uC0;
+uniform vec3 uC1;
+uniform vec3 uC2;
+uniform vec3 uC3;
 
 float sat(float x){return clamp(x,0.0,1.0);} 
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
@@ -246,6 +308,19 @@ float ridge(float x){return 1.0-abs(2.0*x-1.0);}
 float edge(vec2 uv,float px){vec2 dx=vec2(px,0),dy=vec2(0,px);float ex=abs(lum(texM(uv+dx))-lum(texM(uv-dx)));float ey=abs(lum(texM(uv+dy))-lum(texM(uv-dy)));return sat((ex+ey)*2.15);} 
 float bright(vec2 uv,float t){float y=lum(texM(uv));return smoothstep(t-.055,t+.075,y)*sat((y-t+.08)/(1.08-t));}
 float ringBright(vec2 uv,float r,float t){vec2 px=vec2(1.0)/uResolution;vec2 x=vec2(r*px.x,0),y=vec2(0,r*px.y);float s=0.0;s+=bright(uv+x,t);s+=bright(uv-x,t);s+=bright(uv+y,t);s+=bright(uv-y,t);s+=bright(uv+x+y,t);s+=bright(uv+x-y,t);s+=bright(uv-x+y,t);s+=bright(uv-x-y,t);return s*.125;}
+
+// 抽出された光量を滑らかにつなぐ。色や被写体の複製ではなく光だけを混ぜる。
+float softHighlight(vec2 uv,float radius,float threshold){
+  vec2 r=radius*min(uResolution.x,uResolution.y)/uResolution;
+  float s=bright(uv,threshold)*.12;
+  s+=(bright(uv+r*vec2(.28,.09),threshold)+bright(uv+r*vec2(-.21,.24),threshold)
+     +bright(uv+r*vec2(-.12,-.32),threshold)+bright(uv+r*vec2(.22,-.24),threshold))*.09;
+  s+=(bright(uv+r*vec2(.53,.35),threshold)+bright(uv+r*vec2(-.41,.53),threshold)
+     +bright(uv+r*vec2(-.51,-.33),threshold)+bright(uv+r*vec2(.36,-.55),threshold))*.075;
+  s+=(bright(uv+r*vec2(.91,.13),threshold)+bright(uv+r*vec2(.12,.86),threshold)
+     +bright(uv+r*vec2(-.83,-.12),threshold)+bright(uv+r*vec2(-.10,-.91),threshold))*.055;
+  return s;
+}
 vec3 screenBlend(vec3 a,vec3 b){return 1.0-(1.0-a)*(1.0-b);} 
 vec3 softLight(vec3 b,vec3 s){return mix(sqrt(max(b,0.0))*(2.0*s-1.0)+2.0*b*(1.0-s),b-(1.0-2.0*s)*b*(1.0-b),step(.5,s));}
 vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
@@ -373,9 +448,13 @@ const PRISM_FRAG = PRISM_COMMON + `
 void main(){
   vec2 uv=vTexCoord;
   vec3 base=tex(uv);
-  vec2 px=vec2(1.0)/uResolution;
-
-  vec3 scene=filmResponse(base,sat(uColor*1.12));
+  vec2 sc=min(uResolution.x,uResolution.y)/uResolution;
+  float effect=uLight*uAtmosphere;
+  float causticProfile=1.0-step(.34,uR0.x);
+  float fanProfile=step(.34,uR0.x)*(1.0-step(.70,uR0.x));
+  float ghostProfile=step(.70,uR0.x);
+  // PRISMでは全体のフィルム色調を主役にせず、色を分離した光の投影にする。
+  vec3 scene=filmResponse(base,sat(uColor*.40));
   scene=sourceColorMix(base,scene);
 
   // Three soft optical volumes: no hard polygon masks.
@@ -398,40 +477,51 @@ void main(){
   float n1=fbm(rot2(uv-.5,a1)*2.16+vec2(17.0,uSeed*.017));
   vec2 flow=vec2(noise2(uv*2.8+vec2(uSeed,3.0))-.5,noise2(uv*2.6+vec2(11.0,uSeed))-.5);
 
-  float spread=mix(6.0,46.0,uLight)*(.86+.74*uAtmosphere);
-  vec2 v0=(d0*(.56+.80*z0)+flow*.34)*px*spread;
-  vec2 v1=(d1*(.50+.78*z1)-flow*.26)*px*spread;
-  vec2 v2=(d2*(.46+.74*z2)+flow*.20)*px*spread;
+  // 光量を抽出してから分光。元写真のRGBや輪郭を移動させない。
+  float shift=mix(.025,.14,uLight)*(.52+.48*uAtmosphere);
+  vec2 v0=(d0*(.58+.58*z0)+flow*.15)*sc*shift;
+  vec2 v1=(d1*(.53+.52*z1)-flow*.13)*sc*shift;
+  vec2 v2=(d2*(.49+.48*z2)+flow*.11)*sc*shift;
+  float threshold=mix(.77,.42,uLight);
+  float g0=softHighlight(uv+v0,.049,threshold);
+  float g1=softHighlight(uv-v1,.054,threshold);
+  float g2=softHighlight(uv+v2,.058,threshold);
+  float hi=bright(uv,threshold);
+  float ambient=lum(base);
+  float phase=uR0.y;
+  vec3 t0=mix(prismSpectrum(phase),mix(uC0,uC1,.72),.17);
+  vec3 t1=mix(prismSpectrum(phase+.333),uC2,.14);
+  vec3 t2=mix(prismSpectrum(phase+.667),uC3,.17);
+  t0=mix(vec3(1.0),t0,sat(uColor*1.08));
+  t1=mix(vec3(1.0),t1,sat(uColor*1.08));
+  t2=mix(vec3(1.0),t2,sat(uColor*1.08));
+  vec3 outc=scene;
+  float projection=(.76+.58*uR0.w)*effect;
+  vec3 projected=t0*z0*(g0*1.12+.18+.13*ambient)+t1*z1*(g1*1.02+.17+.13*ambient)+t2*z2*(g2*.96+.16+.12*ambient);
+  outc=screenBlend(outc,clamp(projected*projection,0.0,.78));
 
-  vec3 refr0=vec3(texM(uv+v0*1.62).r,texM(uv+v0*.18).g,texM(uv-v0*1.42).b);
-  vec3 refr1=vec3(texM(uv-v1*1.36).r,texM(uv+v1*.14).g,texM(uv+v1*1.54).b);
-  vec3 refr2=vec3(texM(uv+v2*1.46).r,texM(uv-v2*.10).g,texM(uv-v2*1.58).b);
-  float sum=max(z0+z1+z2,.001);
-  vec3 refr=(refr0*z0+refr1*z1+refr2*z2)/sum;
-  refr=mix(scene,refr,sat(sum));
+  // 色光の帯は少数の幅広い面。規則的な格子や細い虹の線にしない。
+  vec2 q0=rot2((uv-.5)/sc,a0);
+  vec2 q1=rot2((uv-.5)/sc,a1);
+  float drift=(n0-.5)*.32;
+  float bandDistance=(q0.x+drift-(uH1.z-.5)*.42)/mix(.13,.30,uH0.z);
+  float band0=exp(-bandDistance*bandDistance);
+  float bandDistance1=(q1.x*.72+q1.y*.34+(n1-.5)*.26-(uH2.z-.5)*.38)/mix(.12,.23,uH1.w);
+  float band1=exp(-bandDistance1*bandDistance1);
+  float fanGate=(.22+.91*fanProfile)*projection;
+  // 扇状の一つの光の中でも波長が連続して変わる。淡い帯ではなく光そのものの色。
+  vec3 spectralRibbon=mix(vec3(1.0),prismSpectrum(phase+q0.x*1.24+n0*.28),sat(uColor*1.08));
+  outc=screenBlend(outc,spectralRibbon*band0*(.36+.61*g0)*fanGate*(.32+.68*zone));
+  outc=screenBlend(outc,t2*band1*(.27+.58*g2)*fanGate*(.28+.72*zone));
 
-  float e=edge(uv,1.6/uResolution.x);
-  float hi=bright(uv,mix(.75,.44,uLight));
-  float opticalMask=sat(zone*(.82+.42*uAtmosphere)+e*.28+hi*.36);
-  vec3 outc=mix(scene,refr,opticalMask*(.36+.46*uColor+.19*uLight));
-
-  // Diffraction sheets cross the refracted zones at two scales.
-  vec2 q0=rot2(uv-.5,a0);
-  vec2 q1=rot2(uv-.5,a1);
-  float band0=pow(sat(.5+.5*sin(q0.x*mix(18.0,38.0,uH1.z)+n0*6.0+uSeed*.17)),9.0);
-  float band1=pow(sat(.5+.5*sin((q1.x*.72+q1.y*.34)*mix(28.0,58.0,uH2.z)-n1*6.5+uSeed*.11)),12.0);
-  float dif0=band0*smoothstep(.08,.82,z0+z1*.55)*uAtmosphere;
-  float dif1=band1*smoothstep(.08,.82,z1+z2*.62)*uAtmosphere;
-  outc=screenBlend(outc,prismSpectrum(q0.x*1.9+n0*.42+uH0.w)*dif0*(.16+.42*uColor));
-  outc=screenBlend(outc,prismSpectrum(q1.y*2.3+n1*.48+uH1.w)*dif1*(.12+.36*uColor));
-
-  // Caustic light behaves like bent glass, not an overlay wash.
-  float ca0=pow(ridge(fbm(rot2(uv-c0,a1)*3.0+uSeed*.021)),7.0)*z0;
-  float ca1=pow(ridge(fbm(rot2(uv-c1,a2)*3.7+17.0+uSeed*.018)),8.0)*z1;
-  float ca2=pow(ridge(fbm(rot2(uv-c2,a0)*4.2+31.0+uSeed*.015)),9.0)*z2;
-  outc=screenBlend(outc,prismSpectrum(.12+n0+uH2.y)*ca0*(.17+.40*uLight));
-  outc=screenBlend(outc,prismSpectrum(.48+n1+uH0.z)*ca1*(.14+.36*uLight));
-  outc=screenBlend(outc,prismSpectrum(.78+n0-n1+uH1.y)*ca2*(.12+.32*uLight));
+  // 厚みのあるガラスから零れる色光。高周波の線ではなく面として残す。
+  float ca0=pow(ridge(fbm(rot2(uv-c0,a1)*2.4+uSeed*.021)),mix(2.7,4.4,causticProfile))*z0;
+  float ca1=pow(ridge(fbm(rot2(uv-c1,a2)*2.8+17.0+uSeed*.018)),mix(3.0,4.6,causticProfile))*z1;
+  float ca2=pow(ridge(fbm(rot2(uv-c2,a0)*3.0+31.0+uSeed*.015)),mix(3.2,4.8,causticProfile))*z2;
+  float caGate=(.25+1.52*causticProfile)*projection;
+  outc=screenBlend(outc,min(t0*ca0*(.44+.78*g0)*caGate,vec3(.70)));
+  outc=screenBlend(outc,min(t1*ca1*(.39+.73*g1)*caGate,vec3(.70)));
+  outc=screenBlend(outc,min(t2*ca2*(.36+.70*g2)*caGate,vec3(.70)));
 
   // Large spectral rays give each REVEAL a clear optical event.
   float side=step(.5,uH2.z);
@@ -439,28 +529,26 @@ void main(){
   vec2 aim=vec2(.50,.48)-src;
   float ba=atan(aim.y,aim.x);
   float bs=mix(.09,.29,uH1.x);
-  float br0=beam(uv,src,ba-bs,mix(.010,.030,uH0.w),mix(.34,.82,uH2.y));
-  float br1=beam(uv,src,ba,mix(.014,.040,uH1.y),mix(.28,.72,uH0.z));
-  float br2=beam(uv,src,ba+bs,mix(.009,.026,uH2.w),mix(.38,.90,uH1.z));
+  float br0=beam(uv,src,ba-bs,mix(.048,.092,uH0.w),mix(.34,.82,uH2.y));
+  float br1=beam(uv,src,ba,mix(.062,.115,uH1.y),mix(.28,.72,uH0.z));
+  float br2=beam(uv,src,ba+bs,mix(.038,.076,uH2.w),mix(.38,.90,uH1.z));
   float rayNoise=.68+.32*fbm(uv*1.9+vec2(uSeed*.027,9.0));
-  float rayGate=uLight*uAtmosphere*(.64+.48*zone)*rayNoise;
-  outc=screenBlend(outc,prismSpectrum(.04+uH0.x)*br0*rayGate*.48);
-  outc=screenBlend(outc,prismSpectrum(.39+uH1.x)*br1*rayGate*.62);
-  outc=screenBlend(outc,prismSpectrum(.76+uH2.x)*br2*rayGate*.45);
+  float rayGate=projection*(.30+.70*fanProfile)*(.48+.52*zone)*rayNoise;
+  outc=screenBlend(outc,t0*br0*rayGate*.48);
+  outc=screenBlend(outc,t1*br1*rayGate*.63);
+  outc=screenBlend(outc,t2*br2*rayGate*.38);
 
-  // Curved lens arcs and highlight bloom retain a photographic source.
-  float arc0=prismArc(uv,c0,mix(.16,.52,uH2.x),mix(.005,.016,uH1.w),uSeed*.13);
-  float arc1=prismArc(uv,c2,mix(.14,.46,uH1.y),mix(.004,.014,uH0.w),uSeed*.19+2.0);
-  outc=screenBlend(outc,prismSpectrum(.26+uH0.y)*arc0*z0*(.12+.30*uLight));
-  outc=screenBlend(outc,prismSpectrum(.64+uH2.y)*arc1*z2*(.10+.26*uLight));
+  // 光学的な反射像: 柔らかい色の残光で、元写真の二重像にはしない。
+  float arc0=prismArc(uv,c0,mix(.16,.52,uH2.x),mix(.026,.055,uH1.w),uSeed*.13);
+  float arc1=prismArc(uv,c2,mix(.14,.46,uH1.y),mix(.020,.048,uH0.w),uSeed*.19+2.0);
+  float ghostGate=projection*(.17+.83*ghostProfile);
+  outc=screenBlend(outc,t1*arc0*z0*ghostGate*(.29+.55*g1));
+  outc=screenBlend(outc,t2*arc1*z2*ghostGate*(.23+.50*g2));
 
-  float rb1=ringBright(uv,mix(7.0,19.0,uH1.w),mix(.70,.47,uLight));
-  float rb2=ringBright(uv,mix(20.0,48.0,uH0.z),mix(.66,.43,uLight));
-  float bloom=sat((rb1*.72+rb2*.66+hi*.40)*uLight);
-  outc=screenBlend(outc,prismSpectrum(.18+n0*.30)*bloom*(.20+.26*uAtmosphere));
-  float blow=sat((hi*.08+rb1*.08+rb2*.11)*uLight*(.70+.55*uAtmosphere));
-  outc=mix(outc,vec3(1.0),blow*.40);
-
+  float rb1=softHighlight(uv,mix(.015,.038,uH1.w),mix(.70,.47,uLight));
+  float rb2=softHighlight(uv,mix(.050,.092,uH0.z),mix(.66,.43,uLight));
+  float bloom=sat((rb1*.62+rb2*.62+hi*.20)*uLight);
+  outc=screenBlend(outc,mix(t0,t1,n0)*bloom*(.14+.24*uAtmosphere));
   outc+=vec3(grain(uv)*(.006+.006*uAtmosphere));
   gl_FragColor=vec4(clamp(outc,0.0,1.0),1.0);
 }
@@ -887,9 +975,11 @@ function setUniforms(sh,w,h,mode=APP.mode){
   sh.setUniform('uTex',APP.source);sh.setUniform('uResolution',[w,h]);
   sh.setUniform('uLight',APP.params.light/100);sh.setUniform('uAtmosphere',APP.params.atmosphere/100);sh.setUniform('uColor',APP.params.color/100);sh.setUniform('uSourceColor',APP.params.sourceColor/100);
   sh.setUniform('uSeed',APP.recipe.seed);sh.setUniform('uH0',APP.recipe.h0);sh.setUniform('uH1',APP.recipe.h1);sh.setUniform('uH2',APP.recipe.h2);
+  // 全エンジンは既存レシピの色と乱数を持つ。HALO/PRISMにも実際の光色として渡す。
+  sh.setUniform('uR0',APP.recipe.r0);
+  sh.setUniform('uC0',APP.recipe.c0);sh.setUniform('uC1',APP.recipe.c1);sh.setUniform('uC2',APP.recipe.c2);sh.setUniform('uC3',APP.recipe.c3);
   if(mode==='SMOKE'||mode==='VEIL'){
-    sh.setUniform('uR0',APP.recipe.r0);sh.setUniform('uR1',APP.recipe.r1);sh.setUniform('uR2',APP.recipe.r2);
-    sh.setUniform('uC0',APP.recipe.c0);sh.setUniform('uC1',APP.recipe.c1);sh.setUniform('uC2',APP.recipe.c2);sh.setUniform('uC3',APP.recipe.c3);
+    sh.setUniform('uR1',APP.recipe.r1);sh.setUniform('uR2',APP.recipe.r2);
   }
 }
 
