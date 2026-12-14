@@ -25,22 +25,26 @@ function harness(overrides={}){
   };
   const ctx=vm.createContext(sandbox);
   vm.runInContext(source+`\nwindow.test={APP,IDS,VERT,HALO_FRAG,SMOKE_FRAG,VEIL_FRAG,PRISM_FRAG,SPECTRA,makeRecipe,setUniforms,
-  defaults:APP.params,handleFile,saveHighRes,setMode,reveal,goBack,setBusy,validateExportSize,deliverImage,canvasToBlob,bindSlider,windowResized,
+  defaults:APP.params,handleFile,saveHighRes,setMode,reveal,goBack,setBusy,validateExportSize,deliverImage,isAppleMobile,savePhotoFromDialog,downloadPhotoFromDialog,closePhotoSave,canvasToBlob,bindSlider,windowResized,
   setUI:value=>ui=value};`,ctx);
   const t=ctx.window.test;
-  const el=()=>({disabled:false,hidden:true,value:'',textContent:'',setAttribute(){},classList:{toggle(){}}});
+  const el=()=>({disabled:false,hidden:true,value:'',textContent:'',setAttribute(){},removeAttribute(k){delete this[k];},classList:{toggle(){}}});
+  const dialog={open:false,showModal(){this.open=true;},close(){this.open=false;}};
   const ui=Object.fromEntries(Array.from(t.IDS,x=>[x,el()]));
+  Object.assign(ui.photoSaveDialog,dialog);
   ui.modeButtons=Array.from(['HALO','VEIL','SMOKE','PRISM'],mode=>({...el(),dataset:{mode}}));
   t.setUI(ui);t.APP.ready=true;t.APP.shaders={HALO:{},VEIL:{},SMOKE:{},PRISM:{}};
   t.APP.recipe=t.makeRecipe('HALO');
   return {t,ui,ctx,actions,timers,gl};
 }
 
-test('HALO, PRISM, vertex shader, spectra, recipe algorithm, uniforms and defaults remain byte-identical',()=>{
+test('all four engines, vertex shader, spectra, recipe algorithm, uniforms and defaults remain byte-identical',()=>{
   const {t}=harness();
   const baseline={
     VERT:'a5bb13f3968d0a43b2fee98347cf87464b08b8a984cc27772931ecf0bebbd4dd',
     HALO_FRAG:'ab82c945686c1b27ce65703008041419e7b11c31c48bd82c92f0bfc202c62732',
+    SMOKE_FRAG:'f283726122e2289cbd1b23b3a37324b44228e73de69e728c135916be3452a0e9',
+    VEIL_FRAG:'bbe8afb8b7041913330eb7ebbd41a74bb57ab932da5e5bf2638b1a7a4921555a',
     PRISM_FRAG:'7f95a39041f361e0d1c8a7f8667077d4f1cf3fc5f07d6230d2e33ac2c4862d39',
     setUniforms:'4ace6f27a9b53c4854fe15c8a4ddcbbb6a9073c0e50c37e71972f84583ca5880',
     SPECTRA:'a64373da2e8e14cc954594b670430665ebcc92fbd6be282c3c911a947846002e',
@@ -96,12 +100,65 @@ test('export size limit rejects safely before allocating graphics',async()=>{
   assert.match(ui.errorDetail.textContent,/smaller SIZE/);
 });
 
-test('share failure falls back to download; cancelling share does not download',async()=>{
-  const navigator={canShare:()=>true,share:async()=>{throw new Error('activation expired');}};
-  const {t,actions}=harness({navigator});
-  await t.deliverImage({size:8},'one.png');assert.deepEqual(actions,[['download','one.png']]);
+test('desktop always downloads PNG without checking or invoking native share',async()=>{
+  const navigator={userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',platform:'Win32',maxTouchPoints:10,
+    canShare:()=>assert.fail('desktop must not check share'),share:()=>assert.fail('desktop must not share')};
+  const {t,actions,ui}=harness({navigator});
+  await t.deliverImage({size:8},'one.png');
+  assert.deepEqual(actions,[['download','one.png']]);assert.equal(ui.photoSaveDialog.open,false);
+});
+
+test('macOS and Android download; desktop-class iPad is detected',()=>{
+  for(const [navigator,expected] of [
+    [{userAgent:'Macintosh; Intel Mac OS X',platform:'MacIntel',maxTouchPoints:0},false],
+    [{userAgent:'Android',maxTouchPoints:5},false],
+    [{userAgent:'iPhone'},true],
+    [{userAgent:'iPad'},true],
+    [{userAgent:'Macintosh; Intel Mac OS X',platform:'MacIntel',maxTouchPoints:5},true]
+  ])assert.equal(harness({navigator}).t.isAppleMobile(),expected);
+});
+
+test('iPhone active save hands a PNG file to the native image menu; cancel never downloads',async()=>{
+  const shared=[];
+  const navigator={userAgent:'iPhone',userActivation:{isActive:true},canShare:()=>true,share:async data=>shared.push(data.files[0].name)};
+  const {t,ui,actions}=harness({navigator});
+  await t.deliverImage({size:8},'one.png');assert.deepEqual(shared,['one.png']);
+  assert.deepEqual(actions,[]);assert.equal(ui.photoSaveDialog.open,false);
   navigator.share=async()=>{throw Object.assign(new Error('cancel'),{name:'AbortError'});};
-  await t.deliverImage({size:8},'two.png');assert.deepEqual(actions,[['download','one.png']]);
+  await t.deliverImage({size:8},'two.png');assert.deepEqual(actions,[]);assert.equal(ui.photoSaveDialog.open,false);
+});
+
+test('iOS expired activation retains the same PNG for a fresh Photos action',async()=>{
+  const shared=[];
+  const navigator={userAgent:'iPhone',userActivation:{isActive:false},canShare:()=>true,share:async data=>shared.push(data.files[0].name)};
+  const {t,ui,actions,timers}=harness({navigator});
+  await t.deliverImage({size:8},'original.png');assert.equal(ui.photoSaveDialog.open,true);
+  assert.equal(ui.photoSavePreview.src,'blob:photo');assert.equal(ui.photoSaveButton.hidden,false);
+  assert.deepEqual(shared,[]);
+  navigator.userActivation.isActive=true;
+  await t.savePhotoFromDialog();
+  assert.deepEqual(shared,['original.png']);assert.equal(ui.photoSaveDialog.open,false);
+  assert.equal(ui.photoSavePreview.src,undefined);assert.deepEqual(actions,[]);
+  Array.from(timers.values()).forEach(fn=>fn());assert.deepEqual(actions,[['revoke','blob:photo']]);
+});
+
+test('cancel or sharing failure in iOS save dialog leaves exported PNG for retry or download',async()=>{
+  const navigator={userAgent:'iPhone',userActivation:{isActive:true},canShare:()=>true,share:async()=>{throw new Error('activation expired');}};
+  const {t,ui,actions}=harness({navigator});
+  await t.deliverImage({size:8},'one.png');assert.equal(ui.photoSaveDialog.open,true);
+  navigator.share=async()=>{throw Object.assign(new Error('cancel'),{name:'AbortError'});};
+  await t.savePhotoFromDialog();assert.equal(ui.photoSaveDialog.open,true);assert.equal(ui.photoSaveButton.disabled,false);
+  navigator.share=async()=>{throw new Error('blocked');};
+  await t.savePhotoFromDialog();assert.match(ui.photoSaveHint.textContent,/Photos menu unavailable/);assert.deepEqual(actions,[]);
+  t.downloadPhotoFromDialog();assert.deepEqual(actions,[['download','one.png']]);assert.equal(ui.photoSaveDialog.open,false);
+});
+
+test('iOS without file share exposes the full image and an explicit PNG download',async()=>{
+  const {t,ui,actions}=harness({navigator:{userAgent:'iPhone',canShare:()=>false,share:()=>assert.fail('unsupported')}});
+  await t.deliverImage({size:8},'one.png');
+  assert.equal(ui.photoSaveDialog.open,true);assert.equal(ui.photoSaveButton.hidden,true);
+  assert.match(ui.photoSaveHint.textContent,/Touch and hold/);assert.equal(ui.photoSavePreview.src,'blob:photo');
+  t.closePhotoSave();assert.deepEqual(actions,[]);
 });
 
 test('empty PNG encoding rejects instead of delivering an invalid file',async()=>{
@@ -116,10 +173,10 @@ test('busy lock defers resize and prevents history or source changes',()=>{
   t.setBusy(false);assert.equal(t.APP.resizePending,false);assert.equal(ui.saveButton.disabled,false);
 });
 
-test('successful export removes temporary graphics before opening share',async()=>{
+test('successful export removes temporary graphics before opening iOS save menu',async()=>{
   const log=[];
   const h=harness({setTimeout:(fn,ms)=>ms===80?(queueMicrotask(fn),1):2,clearTimeout(){},
-    navigator:{canShare:()=>true,share:async()=>log.push('share')},
+    navigator:{userAgent:'iPhone',userActivation:{isActive:true},canShare:()=>true,share:async()=>log.push('share')},
     createGraphics:()=>({
       drawingContext:h.gl,canvas:{toBlob:fn=>fn({size:50})},
       pixelDensity(){},noStroke(){},createShader:()=>({setUniform(){}}),shader(){},clear(){},plane(){},resetShader(){},
@@ -136,7 +193,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.6','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.7','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;

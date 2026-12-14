@@ -1,4 +1,4 @@
-const CACHE='dream-catalogue-v0.2.8.6';
+const CACHE='dream-catalogue-v0.2.8.7';
 const PREFIX='dream-catalogue-';
 const CORE=['./','./index.html','./style.css','./sketch.js','./manifest.webmanifest','./icons/icon-180.png','./icons/icon-192.png','./icons/icon-512.png'];
 const P5='https://cdn.jsdelivr.net/npm/p5@1.11.13/lib/p5.min.js';
