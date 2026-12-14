@@ -95,5 +95,26 @@ test('all four shaders have shared light map and resolution uniforms and distinc
     assert.equal(recipe.h0.length,4);
     assert.equal(recipe.c0.length,3);
   }
-  assert.equal(APP.version,'0.2.9');
+  assert.equal(APP.version,'0.2.10');
+});
+
+
+test('each engine samples the original photograph once at the unchanged destination UV',()=>{
+  const {shaderSourceFor}=load();
+  for(const mode of ['HALO','SMOKE','VEIL','PRISM']){
+    const source=shaderSourceFor(mode);
+    assert.equal((source.match(/texture2D\(\s*uTex\s*,/g)||[]).length,1,mode);
+    assert.match(source,/texture2D\(uTex,clamp\(vTexCoord,0\.0,1\.0\)\)/);
+    assert.match(source,/vec3 base=sourcePixel\(\);/);
+    // Transformation of a derived light map is allowed only in the spectral engine.
+    if(mode==='PRISM')assert.match(source,/mapSample\(uv[+-]d0/);
+  }
+});
+
+test('the atlas environment light is a linear RGB mean, not a new external light source',()=>{
+  const raw=rgba(7,9,()=>[128,128,128,255]);
+  const {buildOptics}=load(raw);
+  const {sceneLight}=buildOptics({width:7,height:9,canvas:{}});
+  const expected=Math.pow((128/255+.055)/1.055,2.4);
+  for(const c of sceneLight)assert.ok(Math.abs(c-expected)<1e-6);
 });

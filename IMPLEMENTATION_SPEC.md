@@ -1,18 +1,26 @@
-# v0.2.9 — Optical Atmospheres
+# v0.2.10 — Photographic Light
 
-Baseline: v0.2.8.2. Retain the four modes, their film/palette character, REVEAL/BACK, the existing UI, PNG export and PWA.
+Direction: return to the colorful, dreamy photographic language of v0.2.8.2 rather than extending the image-distorting direction of v0.2.9. Restore the earlier default control values. Keep the UI, mode selection, REVEAL/BACK, PNG export and PWA.
 
-## Rendering
-- Build one opaque 2x2 atlas per image, with near/wide diffuse RGB and near/wide highlight RGB. Decode the downsampled image into linear light, extract highlights from source luminance, apply three separable box-blur passes and encode the atlas back to sRGB for texture storage.
-- Limit each atlas tile to 448 pixels on its longest side. Reuse the same atlas for preview, variations and export; release old preview textures when replacing a photo.
-- Shaders decode source and atlas RGB before light transport. Soft additions use remaining highlight headroom. Optical lengths are measured relative to the short image side; only fine grain is pixel-relative.
-- SMOKE uses a domain-warped density field, exponential transmission, subtle ambient scattering, and source-driven illumination. No procedural columns, beam geometry or opaque white cores.
-- VEIL uses a continuous thickness field and its slope for refraction, transmission, and restrained interference. No independent rings, sinusoidal crease overlays or unrelated lens centers.
-- HALO retains the film response but uses source highlight diffusion instead of synthetic beams and light leaks.
-- PRISM retains the directional optical volumes and film response, but derives chromatic separation from local refraction and limits caustic energy to existing light.
-- Optical tint is gated by COLOR and SOURCE COLOR; all three effect controls at zero return the source image. The palette retains variation without forced external light sources.
+## Non-negotiable geometry
+- The original photograph has exactly one sampling path, `sourcePixel()`, at unchanged `vTexCoord` in every shader.
+- No displacement, image refraction, warped copies, geometric distortion or shifted RGB channels of the source.
+- Sampling or transforming a derived diffuse/highlight light map is allowed; PRISM uses this to disperse light, not photographic details.
+- The light map and basic color/noise utilities are shared infrastructure. Each mode owns its GLSL composition, shape, tonal response and variation. Do not homogenize the modes around a single optical effect.
+
+## Engines
+- HALO preserves the earlier film tone and colored, diffuse exposure; broad soft highlight diffusion and optional feathered light leaks replace artificial beams.
+- SMOKE uses independently varied, elongated, domain-warped vapor density, exponential transmission and light scattering. It is more visible than v0.2.9 while avoiding the previous fixed columns and opaque white masks.
+- VEIL generates a smooth nonperiodic thickness field for pearlescent color, transmitted tonal variation and milky diffusion. No displacement, thin rings or repeated sinusoidal stripes.
+- PRISM has a more restrained global film grade than HALO. Broad spectral regions distribute shifted samples of the blurred highlights, never shifted source pixels.
+
+## Retained technical foundation
+- One bounded, opaque 2x2 light atlas (diffuse and highlight RGB, near/wide scale) per input. Scene illumination is measured from the linear RGB average, not an independent bright external light.
+- Preview and export reuse the atlas; optical distances are relative to the short image side; fine grain is pixel-relative.
+- Preserve the current local processing and PWA flow.
 
 ## Verification
-- CPU light-map regression: `node --test tests/optics.test.cjs`.
-- Visual acceptance: on flat dark input there should be no independent beams, rings or bright pillars. On localized highlight input, bloom/scatter must follow actual light; VEIL refraction must retain detail without a duplicated displaced photo.
-- Check preview/export visual scale, REVEAL/BACK, opening consecutive photos, and share/download on desktop and iOS Safari.
+- `node --test tests/optics.test.cjs`: CPU light atlas, derived scene luminance, distinct engines and fixed source sampling.
+- All three effect controls at zero must reproduce the source image.
+- Reject visual changes to photographic geometry at all settings, including when revealing a new variation.
+- Check resolution consistency and actual browser/mobile export during integration.
