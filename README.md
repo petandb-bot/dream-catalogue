@@ -1,12 +1,16 @@
-# Dream Catalogue v0.2.8.2 — WEBGL Brush-up
+# Dream Catalogue v0.2.9 — Optical Atmospheres
 
-Direct brush-up of the v0.2.8 WEBGL codebase. The application structure, UI, controls, rendering architecture, REVEAL logic and mode engines are preserved.
+A photographic atmosphere processor built with p5.js and WebGL.
 
-Changes only:
-- HALO: unchanged from v0.2.8.
-- PRISM: modest lift to refraction/diffraction/caustic/ray visibility; no new geometry or engine replacement.
-- SMOKE: same volumetric engine, shifted from gray smoke toward luminous off-white / cool-white vapor; darker pockets reduced and colored rays are less overlay-like.
-- VEIL: same membrane engine, slightly stronger membrane visibility, pearlescence, arcs and milky transmission.
-- Still p5.js WEBGL / GLSL, static single-pass per mode.
+Open an image, select an optical engine, and use **REVEAL** to discover a new variation. **EDIT** controls the light, atmosphere, color and original image chroma. **BACK** restores previous variations; **SAVE** exports a high-resolution PNG.
 
-PWA files and icons are included.
+- **HALO** — highlight-driven diffusion and film response.
+- **SMOKE** — uneven density, transmission and light scattering.
+- **VEIL** — subtle refraction and pearlescent transmission through an irregular membrane.
+- **PRISM** — local optical displacement and restrained spectral separation.
+
+All engines share a compact source-derived linear-light map, regenerated only when a new photo is opened. Optical scales remain relative to the image, not the render resolution.
+
+No build step. The PWA and mobile sharing workflow are retained.
+
+Regression checks: `node --test tests/optics.test.cjs`.
