@@ -38,13 +38,16 @@ function harness(overrides={}){
   return {t,ui,ctx,actions,timers,gl};
 }
 
-test('optical field helpers, vertex shader, spectra, recipe algorithm, save logic, uniforms and defaults remain byte-identical',()=>{
+test('HALO, SMOKE, PRISM, edit headroom, vertex shader, spectra, recipe, save logic, uniforms and defaults remain byte-identical',()=>{
   const {t}=harness();
   const baseline={
     VERT:'a5bb13f3968d0a43b2fee98347cf87464b08b8a984cc27772931ecf0bebbd4dd',
     HALO_COMMON:'0cb45acba330629ac6266d8840c7b6b71591f6d499d46f5930a79f02c4b6355f',
     SMOKE_COMMON:'d838b7758834469d7d5e60dcc381dc7e42f662dfe3be673abf36f194a33e3afe',
-    VEIL_COMMON:'4989d58717a65c35c9d0c57d9a6c855a9c66a22a1638575bd0aceb4cd8dba82f',
+    HALO_FRAG:'bbcc762c0a1f1679a42a8f94f34178652ef63738b241ba7c5117d94f5f1fb888',
+    SMOKE_FRAG:'dfdd4ac5a66373fb571037d5005ee450917408bc2a89ff2ab130d7b2fa2bdd14',
+    PRISM_FRAG:'dedddf77c263fd605c2fab07af836ffed542aeec4d92b57bbc7343620a2caaac',
+    EDIT_HEADROOM:'c48390920965f2671237c2096ae85a265acf33f4face0e9c153e916ee50780bc',
     PRISM_COMMON:'ba60b66ec05154a6112e2534c0b325ea0de46f26df171f9d88a45afb1d230a9d',
     saveHighRes:'ae381f0f4702ce5e25de0b12ed4649bc272540635dd5ef212e072696e468ae71',
     deliverImage:'f11fe468760180f95947f8d7b3227550d562fc5ff79acc868a3efe27b07db25e',
@@ -195,7 +198,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.8','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.9','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -206,19 +209,22 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   assert.equal((await promise).status,404);assert.deepEqual(put,[]);
 });
 
-test('VEIL and SMOKE retain distinct material fields and fixed photo sampling',()=>{
+test('VEIL and SMOKE retain independent fields and fixed source sampling',()=>{
   const {t}=harness();
   assert.match(t.SMOKE_FRAG,/float smokeTrail\(/);
-  assert.match(t.VEIL_FRAG,/vec3 transmittedTint\(/);
-  assert.doesNotMatch(t.SMOKE_FRAG,/transmittedTint/);
+  assert.match(t.VEIL_FRAG,/float veilRamp\(/);
+  assert.doesNotMatch(t.SMOKE_FRAG,/veilRamp/);
   assert.doesNotMatch(t.VEIL_FRAG,/smokeTrail/);
-  for(const shader of [t.SMOKE_FRAG,t.VEIL_FRAG]){
-    const main=shader.slice(shader.lastIndexOf('void main()'));
-    // The only RGB image sample in main() is the original pixel; neighbors are
-    // converted to scalar illumination, never composited as image details.
-    assert.equal((main.match(/texM\(/g)||[]).length,1);
-    assert.match(main,/vec3 base=texM\(uv\)/);
-    assert.match(shader,/float diffuseLight\(/);
+  const smoke=t.SMOKE_FRAG.slice(t.SMOKE_FRAG.lastIndexOf('void main()'));
+  const veil=t.VEIL_FRAG.slice(t.VEIL_FRAG.lastIndexOf('void main()'));
+  assert.equal((smoke.match(/texM\(/g)||[]).length,1);
+  assert.match(smoke,/vec3 base=texM\(uv\)/);
+  assert.match(t.SMOKE_FRAG,/float diffuseLight\(/);
+  assert.equal((veil.match(/\btex\(/g)||[]).length,1);
+  assert.match(veil,/vec3 base=tex\(uv\)/);
+  assert.equal((t.VEIL_FRAG.match(/texture2D\(/g)||[]).length,1);
+  assert.match(t.VEIL_FRAG,/texture2D\(uTex,uv\)/);
+  for(const main of [smoke,veil]){
     assert.match(main,/gl_FragColor=vec4\(base,1.0\);return/);
     assert.doesNotMatch(main,/sampleBlur|ldisp|vec3 warped/);
   }
@@ -248,15 +254,17 @@ test('HALO retains the original profile and PRISM separates projected light only
   assert.match(main,/softHighlight\(uv[+-]v[0-2]/);
 });
 
-test('VEIL uses continuous transmission without geometric masks or wrapped color phase',()=>{
+test('VEIL uses analytic broad gradients without procedural cell noise, periodic masks or displaced light samples',()=>{
   const {t}=harness();
   const shader=t.VEIL_FRAG.replace(/\/\/[^\n]*/g,'');
-  assert.doesNotMatch(shader,/\b(?:arcGlow|interferenceGain|spectralColor|fold0|lensC0)\b/);
-  assert.match(shader,/vec3 veilPalette\(/);
-  assert.match(shader,/vec3 transmittedTint\(/);
-  const colors=shader.slice(shader.indexOf('vec3 veilPalette'),shader.indexOf('void main()'));
-  assert.doesNotMatch(colors,/\bfract\s*\(/);
-  assert.doesNotMatch(shader,/\bphase\s*=\s*fract\s*\(/);
+  assert.doesNotMatch(shader,/\b(?:fract|floor|mod|step|smoothstep|hash21|noise2|fbm4|grain|mirrorUV|diffuseLight|arcGlow|interferenceGain|spectralColor|fold0|lensC0|blob)\s*\(/);
+  assert.doesNotMatch(shader,/\bphase\b/);
+  assert.match(shader,/float x=dot\(uv-\.5,axis\)\+offset/);
+  assert.match(shader,/return \.5\+\.5\*x\/sqrt\(x\*x\+width\*width\)/);
+  assert.match(shader,/mix\(veilTintA\(\),veilTintB\(\),colorPosition\)/);
+  assert.match(shader,/vec3 gain=exp\(chroma\*/);
+  assert.match(shader,/vec3 film=base\*gain\/\(vec3\(1\.0\)\+base\*\(gain-vec3\(1\.0\)\)\)/);
+  assert.match(shader,/vec3 outc=vec3\(1\.0\)-\(vec3\(1\.0\)-film\)\*exp\(-energy\)/);
 });
 
 test('SMOKE keeps a smooth density response and a continuous color seam',()=>{
