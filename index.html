@@ -23,7 +23,7 @@
         <span class="dream-word">DREAM</span>
         <span class="catalogue-word">CATALOGUE</span>
       </div>
-      <span class="version">0.2.8.9</span>
+      <span class="version">0.2.9.0</span>
       <button id="openPhotoTop" class="open-top" type="button">OPEN</button>
     </header>
 
@@ -102,6 +102,10 @@
 
   <input id="photoInput" type="file" accept="image/*" hidden>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.13/lib/p5.min.js"></script>
+  <script src="./engines/halo.js"></script>
+  <script src="./engines/prism.js"></script>
+  <script src="./engines/smoke.js"></script>
+  <script src="./engines/veil.js"></script>
   <script src="./sketch.js"></script>
   <script>
     if ('serviceWorker' in navigator) window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(console.warn));
