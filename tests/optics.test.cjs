@@ -17,7 +17,7 @@ function load(raw) {
     })
   };
   const source = readFileSync(join(__dirname,'..','sketch.js'),'utf8');
-  vm.runInNewContext(source + '\nwindow.test = {buildOptics,blurLight,encodeLight,APP,makeRecipe,shaderSourceFor};', sandbox);
+  vm.runInNewContext(source + '\nwindow.test = {buildOptics,blurLight,encodeLight,APP,makeRecipe,makeShadowRecipe,setUniforms,shaderSourceFor};', sandbox);
   return sandbox.window.test;
 }
 
@@ -95,7 +95,7 @@ test('all four shaders have shared light map and resolution uniforms and distinc
     assert.equal(recipe.h0.length,4);
     assert.equal(recipe.c0.length,3);
   }
-  assert.equal(APP.version,'0.2.10');
+  assert.equal(APP.version,'0.2.11');
 });
 
 
@@ -117,4 +117,50 @@ test('the atlas environment light is a linear RGB mean, not a new external light
   const {sceneLight}=buildOptics({width:7,height:9,canvas:{}});
   const expected=Math.pow((128/255+.055)/1.055,2.4);
   for(const c of sceneLight)assert.ok(Math.abs(c-expected)<1e-6);
+});
+
+
+test('shadow recipes retain unshaded variations and separate gentle and stronger occlusion',()=>{
+  const {makeShadowRecipe,makeRecipe}=load();
+  assert.equal(makeShadowRecipe(()=>.20).shade0[0],0);
+  assert.ok(Math.abs(makeShadowRecipe(()=>.55).shade0[0]-.478)<1e-10);
+  assert.ok(Math.abs(makeShadowRecipe(()=>.90).shade0[0]-.93)<1e-10);
+  for(const mode of ['HALO','SMOKE','VEIL','PRISM']){
+    const r=makeRecipe(mode);
+    for(const v of [r.shade0,r.shade1]){
+      assert.equal(v.length,4);
+      assert.ok(v.every(x=>Number.isFinite(x)&&x>=0&&x<=1));
+    }
+  }
+});
+
+test('shadow variations survive serialized recipe restoration and share preview/export uniforms',()=>{
+  const {APP,makeRecipe,setUniforms}=load();
+  APP.source={};APP.optics={image:{},width:16,height:20,sceneLight:[.2,.3,.4]};
+  const saved=JSON.parse(JSON.stringify(makeRecipe('HALO')));
+  APP.recipe=saved;
+  const values={};
+  const shader={setUniform:(k,v)=>{values[k]=v;}};
+  setUniforms(shader,420,520);
+  assert.deepEqual(Array.from(values.uShade0),saved.shade0);
+  assert.deepEqual(Array.from(values.uShade1),saved.shade1);
+  setUniforms(shader,2100,2600);
+  assert.deepEqual(Array.from(values.uShade0),saved.shade0);
+  assert.deepEqual(Array.from(values.uShade1),saved.shade1);
+  delete APP.recipe.shade0;delete APP.recipe.shade1;
+  setUniforms(shader,420,520);
+  assert.deepEqual(Array.from(values.uShade0),[0,0,0,0]);
+  assert.deepEqual(Array.from(values.uShade1),[0,0,0,0]);
+});
+
+test('each engine owns its shadow composition, without changing source sampling',()=>{
+  const {shaderSourceFor}=load();
+  const fields={HALO:'haloPenumbra',SMOKE:'cloudShade',VEIL:'veilShadow',PRISM:'prismStop'};
+  for(const [mode,field] of Object.entries(fields)){
+    const shader=shaderSourceFor(mode);
+    assert.match(shader,/uniform vec4 uShade0;/);
+    assert.match(shader,/uniform vec4 uShade1;/);
+    assert.ok(shader.includes(field),mode);
+    for(const other of Object.values(fields).filter(f=>f!==field))assert.ok(!shader.includes(other),mode);
+  }
 });
