@@ -3,7 +3,7 @@
 window.DC_SCRIPT_LOADED = true;
 
 const APP = {
-  version: '0.2.10',
+  version: '0.2.11',
   mode: 'HALO',
   params: { light: 70, atmosphere: 82, color: 90, sourceColor: 18 },
   recipe: null,
@@ -51,6 +51,8 @@ uniform vec4 uH2;
 uniform vec4 uR0;
 uniform vec4 uR1;
 uniform vec4 uR2;
+uniform vec4 uShade0; // intensity, direction, projected center x and y
+uniform vec4 uShade1; // profile, width, softness, reach
 uniform vec3 uC0;
 uniform vec3 uC1;
 uniform vec3 uC2;
@@ -117,6 +119,14 @@ vec3 colorLight(vec3 rgb,float amount){
 float lightLevel(vec3 linearLight){return sqrt(max(lum(linearLight),0.0));}
 float ellipseField(vec2 p,vec2 c,vec2 size,float angle){
   vec2 q=rot2(p-c,angle)/max(size,vec2(.01));return exp(-dot(q,q)*1.65);
+}
+// 減光は黒い塗りではなく、受け取る露光の減少として計算する。
+// 既存の暗部を潰さないようにし、残留光の色も低い彩度に制限する。
+vec3 shadowExposure(vec3 scene,float stops,vec3 residual){
+  vec3 linear=toLinear(scene);
+  float receiving=mix(.38,1.0,smoothstep(.008,.35,lum(linear)));
+  vec3 absorption=mix(vec3(1.0),vec3(.84)+.30*(vec3(1.0)-residual),opticalColor()*.72);
+  return toSRGB(linear*exp2(-max(stops,0.0)*receiving*absorption));
 }
 vec3 finishDisplay(vec3 display,vec2 uv,float grainStrength){
   float grain=hash21(floor(uv*uResolution)+uSeed*17.0)-.5;
@@ -196,6 +206,19 @@ vec3 gradeFilm(vec3 base,float amount){
 // HALO — フィルム感光層のにじみと、画面端に残った柔らかい感光。
 // 光源を抽出して広げるだけで、写真自体の座標は一切動かさない。
 const HALO_FRAG = SHADER_COMMON + FILM_GRADE + `
+// 画面外の物体をぼかして投影した半影。直線や輪郭を描くのではなく、光の通過率を返す。
+float haloPenumbra(vec2 uv){
+  vec2 center=mix(vec2(.20),vec2(.80),uShade0.zw);
+  vec2 p=rot2((uv-center)/imageScale(),uShade0.y*6.2831853);
+  float bend=(noise2(vec2(p.y*.95,uSeed*.081+5.4))-.5)*.18;
+  float softness=mix(.060,.20,uShade1.z)*(.76+.38*smoothstep(-.5,.7,p.y));
+  float edge=smoothstep(-softness,softness,p.x+bend);
+  float width=mix(.16,.43,uShade1.y);
+  float passing=1.0-smoothstep(width-softness*.55,width+softness,abs(p.x+bend));
+  float span=p.y/mix(.62,1.25,uShade1.w);
+  passing*=exp(-span*span*.60);
+  return mix(edge,passing,step(.50,uShade1.x));
+}
 void main(){
   vec2 uv=vTexCoord,p=opticalPoint(uv);
   vec3 base=sourcePixel();
@@ -209,7 +232,13 @@ void main(){
   vec3 cool=mix(vec3(.56,.80,1.0),vec3(.72,.62,1.0),uH2.x);
   vec3 warm=mix(vec3(1.0,.70,.82),vec3(1.0,.84,.54),uH1.y);
   vec3 tint=colorLight(mix(cool,warm,uH0.w),.95);
-  vec3 outc=screenLight(scene,tint*halo);
+  float blocked=0.0;
+  if(uShade0.x>0.0&&uLight>0.0&&uAtmosphere>0.0){
+    blocked=uShade0.x*uLight*uAtmosphere*haloPenumbra(uv);
+    float receiving=.36+.64*smoothstep(.01,.32,lum(wide)+lum(uSceneLight)*.55);
+    scene=shadowExposure(scene,blocked*1.62*receiving,mix(cool,warm,.36));
+  }
+  vec3 outc=screenLight(scene,tint*halo*(1.0-blocked*.94));
   // 大きな感光の斑は輪郭がなく、ハイライトとは異なる穏やかな色の余韻。
   float side=step(.5,uH2.z);
   vec2 c=(vec2(mix(-.22,1.22,side),mix(.05,.95,uH0.x))-.5)/imageScale();
@@ -217,7 +246,7 @@ void main(){
   float n=fbm4(p*.90+vec2(uSeed*.031,14.7));
   float anchor=.10+.90*smoothstep(.012,.22,lum(uSceneLight));
   vec3 leakTint=colorLight(mix(vec3(.53,.76,1.0),vec3(1.0,.52,.77),uH1.z),.92);
-  outc=screenLight(outc,leakTint*leak*(.42+.58*n)*uLight*uAtmosphere*anchor*.25);
+  outc=screenLight(outc,leakTint*leak*(.42+.58*n)*uLight*uAtmosphere*anchor*.25*(1.0-blocked));
   gl_FragColor=vec4(finishDisplay(outc,uv,.005),1.0);
 }
 `;
@@ -249,11 +278,24 @@ void main(){
   vec3 neutral=mix(vec3(.91,.96,1.0),vec3(1.0,.96,.89),uR0.y);
   vec3 vaporTint=colorLight(mix(neutral,palette(.48+.42*uR1.y),.26),.72);
   vec3 ambient=vec3(.018+lum(uSceneLight)*.50+lum(f.average)*.33);
-  vec3 scatter=ambient*vaporTint*(.70+.45*uLight)+f.highlight*vaporTint*(.40+1.12*uLight);
+  float blocked=0.0;
+  if(uShade0.x>0.0&&uLight>0.0&&uAtmosphere>0.0){
+    // 同じ蒸気の密度場を仮想の照明方向へ辿る。濃い蒸気の向こうにある薄い層は暗くなる。
+    vec2 direction=vec2(cos(uShade0.y*6.2831853),sin(uShade0.y*6.2831853));
+    vec2 upstream=p+direction*mix(.12,.40,uShade1.w);
+    float ahead=fbm4(upstream*vec2(1.20,1.95)+off+4.5);
+    float interior=fbm4((upstream+vec2(.08,-.04))*vec2(2.80,5.4)+off+25.6);
+    float depth=mix(ahead,interior,.34);
+    float sheltered=smoothstep(.29,.63,depth);
+    float pocket=smoothstep(.20,.65,density)*(.45+.55*sheltered);
+    float cloudShade=mix(sheltered,pocket,.30+.45*uShade1.x);
+    blocked=uShade0.x*uLight*uAtmosphere*cloudShade*(.42+.58*sqrt(density));
+  }
+  vec3 scatter=ambient*vaporTint*(.70+.45*uLight)*(1.0-blocked*.73)+f.highlight*vaporTint*(.40+1.12*uLight)*(1.0-blocked);
   vec3 src=toLinear(base);
-  vec3 outc=src*trans+clamp(scatter,0.0,1.0)*s;
+  vec3 outc=src*trans*(1.0-blocked*.32)+clamp(scatter,0.0,1.0)*s;
   // 薄い散乱光は実画像のハイライトのみに反応する。
-  outc=addLight(outc,f.highlight*vaporTint*s*uLight*.22);
+  outc=addLight(outc,f.highlight*vaporTint*s*uLight*.22*(1.0-blocked));
   gl_FragColor=vec4(finishDisplay(toSRGB(outc),uv,.004),1.0);
 }
 `;
@@ -261,6 +303,19 @@ void main(){
 // VEIL — 透明な膜を照らしたときの淡い乳光、色の干渉、柔らかな色の境界。
 // 形状場は色と光量のためだけに使用し、元写真を屈折・移動しない。
 const VEIL_FRAG = SHADER_COMMON + `
+// 膜の後ろにある不明瞭な影。柔らかな折れ方を持つ一枚の透過層で、幾何記号にはしない。
+float veilShadow(vec2 uv,float thickness){
+  vec2 center=mix(vec2(.18),vec2(.82),uShade0.zw);
+  vec2 p=rot2((uv-center)/imageScale(),6.2831853*uShade0.y);
+  float bend=(fbm4(vec2(p.y*.86,uSeed*.084+11.0))-.5)*.32;
+  float width=mix(.16,.43,uShade1.y);
+  float soft=mix(.10,.26,uShade1.z);
+  float fold=1.0-smoothstep(width*.35,width+soft,abs(p.x+bend));
+  float span=p.y/mix(.54,1.18,uShade1.w);
+  fold*=exp(-span*span*.58);
+  float curtain=smoothstep(-soft,soft,p.x+bend);
+  return mix(fold,curtain,step(.66,uShade1.x))*(.50+.50*smoothstep(.27,.70,thickness));
+}
 vec3 pearlColor(float thickness,float seed){
   vec3 spectrum=.56+.44*cos(6.2831853*(thickness+vec3(.00,.33,.67)));
   float paletteWeight=(.55-.20*seed)*smoothstep(0.0,.15,thickness)*(1.0-smoothstep(.85,1.0,thickness));
@@ -292,11 +347,18 @@ void main(){
   float illumination=lightLevel(f.highlight);
   float ambient=.021+.17*lightLevel(uSceneLight)+.11*lightLevel(f.average);
   float milky=membrane*(ambient+.56*illumination*uLight)*(.55+.28*uLight);
+  float blocked=0.0;
+  if(uShade0.x>0.0&&uLight>0.0&&membrane>0.0){
+    blocked=uShade0.x*uLight*membrane*veilShadow(uv,thickness);
+    // 透過する波長がわずかに異なる影。ただし元写真の座標や陰影の細部は維持する。
+    vec3 residual=mix(vec3(.92),pearlColor(fract(t+.38),uR2.x),.55);
+    scene=shadowExposure(scene,blocked*1.46,residual);
+  }
   vec3 tint=colorLight(mix(vec3(.97,.98,1.0),pearl,.90),.94);
-  vec3 outc=screenLight(scene,tint*milky);
+  vec3 outc=screenLight(scene,tint*milky*(1.0-blocked*.88));
   float softArea=ellipseField(p,vec2((uR0.w-.5)*.66,(uR1.w-.5)*.60),vec2(.52,.72),uR0.y*1.6);
   vec3 secondary=colorLight(pearlColor(fract(t+.20),uR1.z),.95);
-  outc=screenLight(outc,secondary*softArea*membrane*(.065+.20*illumination)*uLight);
+  outc=screenLight(outc,secondary*softArea*membrane*(.065+.20*illumination)*uLight*(1.0-blocked*.90));
   gl_FragColor=vec4(finishDisplay(outc,uv,.003),1.0);
 }
 `;
@@ -304,6 +366,19 @@ void main(){
 // PRISM — 写真のハイライトを光として取り出し、拡散したスペクトルの層に変換する。
 // 移動・色分離する対象は光マップのみ。被写体の輪郭は固定する。
 const PRISM_FRAG = SHADER_COMMON + FILM_GRADE + `
+// 波長ごとに異なる経路で仮想の遮光面を通る。暗い虹を描くのではなく各光束を減衰させる。
+float prismStop(vec2 opticalPos){
+  vec2 center=(mix(vec2(.18),vec2(.82),uShade0.zw)-.5)/imageScale();
+  vec2 p=rot2(opticalPos-center,6.2831853*uShade0.y);
+  float bend=(noise2(vec2(p.y*1.10,uSeed*.072+7.1))-.5)*.19;
+  float soft=mix(.075,.22,uShade1.z);
+  float width=mix(.12,.39,uShade1.y);
+  float edge=smoothstep(-soft,soft,p.x+bend);
+  float slot=1.0-smoothstep(width*.47,width+soft,abs(p.x+bend));
+  float span=p.y/mix(.65,1.15,uShade1.w);
+  slot*=exp(-span*span*.45);
+  return mix(edge,slot,step(.48,uShade1.x));
+}
 vec3 spectral(float t){
   float phase=fract(t);
   float w=.38*smoothstep(0.0,.15,phase)*(1.0-smoothstep(.85,1.0,phase));
@@ -332,22 +407,37 @@ void main(){
   vec3 t1=colorLight(spectral(.43+uH1.y+n*.37),.98);
   vec3 t2=colorLight(spectral(.77+uH2.w+n*.40),.98);
   float amount=uLight*uAtmosphere;
-  vec3 outc=screenLight(scene,t0*z0*g0*amount*.90+t1*z1*g1*amount*.78+t2*z2*g2*amount*.72);
+  float shadeStrength=uShade0.x*amount;
+  float b0=0.0,b1=0.0,b2=0.0,localBlock=0.0;
+  if(shadeStrength>0.0){
+    b0=shadeStrength*prismStop(q+d0*shift);
+    b1=shadeStrength*prismStop(q-d1*shift*.75);
+    b2=shadeStrength*prismStop(q+d2*shift*.62);
+    localBlock=shadeStrength*prismStop(q);
+    float receiving=.28+.72*smoothstep(.015,.40,lum(uSceneLight)*.40+max(g0,max(g1,g2))*.55);
+    scene=shadowExposure(scene,localBlock*.93*receiving,spectral(.68+uShade1.x*.33));
+  }
+  vec3 outc=screenLight(scene,t0*z0*g0*(1.0-b0)*amount*.90+t1*z1*g1*(1.0-b1)*amount*.78+t2*z2*g2*(1.0-b2)*amount*.72);
   // 一つの方向に分光した広域光を加える。色の分離は光マップ内だけで生じ、
   // 元画像に複製や色ずれの輪郭は作らない。
   float redGlow=lightLevel(mapSample(uv-d0*sc*shift*1.45,vec2(1,1)));
   float cyanGlow=lightLevel(mapSample(uv+d0*sc*shift*.72,vec2(1,1)));
   vec3 redTint=colorLight(spectral(.13+n*.19),1.0);
   vec3 cyanTint=colorLight(spectral(.61+n*.19),1.0);
-  outc=screenLight(outc,(redTint*redGlow*.30+cyanTint*cyanGlow*.27)*amount*(.36+.64*sat(z0+z1+z2)));
+  float redBlock=0.0,cyanBlock=0.0;
+  if(shadeStrength>0.0){
+    redBlock=shadeStrength*prismStop(q-d0*shift*1.45);
+    cyanBlock=shadeStrength*prismStop(q+d0*shift*.72);
+  }
+  outc=screenLight(outc,(redTint*redGlow*.30*(1.0-redBlock)+cyanTint*cyanGlow*.27*(1.0-cyanBlock))*amount*(.36+.64*sat(z0+z1+z2)));
   // 透過する色の薄い広がり、光源のない場所でも控えめな色調を残す。
   float field=sat(z0*.55+z1*.42+z2*.36);
   float phase=.15+dot(q,d0)*.50+n*.36+uR1.y*.55;
   float available=.05+.95*smoothstep(.018,.28,lum(uSceneLight));
   vec3 wash=colorLight(spectral(phase),.85);
-  outc=screenLight(outc,wash*field*amount*(.05+.15*available));
+  outc=screenLight(outc,wash*field*amount*(.05+.15*available)*(1.0-localBlock));
   float bloom=lightLevel(mapSample(uv,vec2(1,0)));
-  outc=screenLight(outc,colorLight(spectral(.25+n*.45),.68)*bloom*uLight*(.15+.13*uAtmosphere));
+  outc=screenLight(outc,colorLight(spectral(.25+n*.45),.68)*bloom*uLight*(.15+.13*uAtmosphere)*(1.0-localBlock*.88));
   gl_FragColor=vec4(finishDisplay(outc,uv,.004),1.0);
 }
 `;
@@ -613,6 +703,16 @@ function toggleEdit(){
   ui.editChevron.textContent=open?'−':'＋';
 }
 
+// 既存のレシピを崩さず、REVEALの一部だけに投影・自己遮蔽・透過の影を追加する。
+function makeShadowRecipe(rnd){
+  const choice=rnd();
+  const intensity=choice<.38?0:choice<.80?.28+rnd()*.36:.66+rnd()*.30;
+  return {
+    shade0:[intensity,rnd(),rnd(),rnd()],
+    shade1:[rnd(),rnd(),rnd(),rnd()]
+  };
+}
+
 function makeRecipe(mode){
   const rnd=()=>Math.random();const r=(a,b)=>a+(b-a)*rnd();
   const seed=rnd()*99.0;
@@ -627,7 +727,7 @@ function makeRecipe(mode){
   else if(mode==='VEIL'){h0=[rnd(),r(.18,.98),r(.24,.98),rnd()];h1=[r(.10,.98),r(.12,.98),rnd(),r(.12,.98)];h2=[r(.10,.98),r(.10,.98),rnd(),r(.14,.98)];count=42;}
   else if(mode==='SMOKE'){h0=[r(.16,.94),r(.08,.94),r(.22,.98),rnd()];h1=[r(.16,.96),r(.20,.98),rnd(),r(.22,.98)];h2=[r(.14,.96),r(.14,.96),rnd(),r(.18,.98)];count=40;}
   else{h0=[rnd(),r(.52,1.0),r(.18,.98),rnd()];h1=[r(.52,1.0),r(.20,.98),rnd(),r(.18,.98)];h2=[r(.18,.98),r(.18,.98),rnd(),r(.18,.98)];count=48;}
-  return {seed,h0,h1,h2,r0:[rnd(),rnd(),rnd(),rnd()],r1:[rnd(),rnd(),rnd(),rnd()],r2:[rnd(),rnd(),rnd(),rnd()],c0:s.c0,c1:s.c1,c2:s.c2,c3:s.c3,spectrum:s.name,id:Math.floor(rnd()*count)+1};
+  return {seed,h0,h1,h2,r0:[rnd(),rnd(),rnd(),rnd()],r1:[rnd(),rnd(),rnd(),rnd()],r2:[rnd(),rnd(),rnd(),rnd()],c0:s.c0,c1:s.c1,c2:s.c2,c3:s.c3,spectrum:s.name,id:Math.floor(rnd()*count)+1,...makeShadowRecipe(rnd)};
 }
 
 function updateVariation(){if(ui.variationMeta) ui.variationMeta.textContent='CATALOGUE / '+APP.mode+' / '+String(APP.recipe?.id||1).padStart(2,'0')+' / '+(APP.recipe?.spectrum||'—');}
@@ -639,6 +739,7 @@ function setUniforms(sh,w,h){
     uResolution:[w,h],uLight:APP.params.light/100,uAtmosphere:APP.params.atmosphere/100,
     uColor:APP.params.color/100,uSourceColor:APP.params.sourceColor/100,uSeed:APP.recipe.seed,
     uH0:APP.recipe.h0,uH1:APP.recipe.h1,uH2:APP.recipe.h2,uR0:APP.recipe.r0,uR1:APP.recipe.r1,uR2:APP.recipe.r2,
+    uShade0:APP.recipe.shade0||[0,0,0,0],uShade1:APP.recipe.shade1||[0,0,0,0],
     uC0:APP.recipe.c0,uC1:APP.recipe.c1,uC2:APP.recipe.c2,uC3:APP.recipe.c3
   };
   // p5.setUniform はシェーダーコンパイラが省略したuniformを無視する。
