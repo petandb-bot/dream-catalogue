@@ -28,3 +28,7 @@ SMOKE and VEIL remain unchanged from v0.2.8.4. HALO adds two film-exposure famil
 ## v0.2.8.6 — Transmitted Light & Vapor
 
 VEIL uses continuous chromatic transmission and diffuse light instead of geometric folds, lenses and arcs. Palette interpolation and light phase no longer introduce abrupt color seams. SMOKE retains its plume field but develops stronger, more layered vapor, scattering and internal density contrasts. Neither mode displaces the source photo. HALO, PRISM, controls, recipes and stability behavior are unchanged.
+
+## v0.2.8.7 — Native Save Routing
+
+Desktop and other non-iOS browsers use standard PNG downloads (the browser controls the destination or save prompt). On iPhone and iPad, SAVE uses the native image-sharing menu when available; choose Save Image to add the PNG to Photos. If user activation expires or sharing is unavailable, the completed PNG remains available in a save dialog with a fresh SAVE TO PHOTOS action, a long-press image preview and DOWNLOAD PNG. The four rendering engines and export resolution are unchanged.

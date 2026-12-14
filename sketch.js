@@ -3,7 +3,7 @@
 window.DC_SCRIPT_LOADED = true;
 
 const APP = {
-  version: '0.2.8.6',
+  version: '0.2.8.7',
   mode: 'HALO',
   params: { light: 70, atmosphere: 82, color: 90, sourceColor: 18 },
   recipe: null,
@@ -20,7 +20,8 @@ const APP = {
 
 const IDS = [
   'openPhotoTop','openPhotoPrimary','photoInput','canvasMount','emptyState','revealButton','backButton','editToggle','editChevron','editPanel','saveButton',
-  'lightSlider','lightValue','atmosphereSlider','atmosphereValue','colorSlider','colorValue','sourceColorSlider','sourceColorValue','exportSize','renderOverlay','renderLabel','statusText','variationMeta','errorPanel','errorDetail'
+  'lightSlider','lightValue','atmosphereSlider','atmosphereValue','colorSlider','colorValue','sourceColorSlider','sourceColorValue','exportSize','renderOverlay','renderLabel','statusText','variationMeta','errorPanel','errorDetail',
+  'photoSaveDialog','photoSavePreview','photoSaveButton','photoSaveDownload','photoSaveClose','photoSaveHint'
 ];
 
 const VERT = `
@@ -803,6 +804,7 @@ const SPECTRA = [
 ];
 
 let ui = {};
+let pendingPhotoSave = null;
 
 function setup(){
   try{
@@ -853,6 +855,10 @@ function wireUI(){
   ui.backButton.addEventListener('click',goBack);
   ui.editToggle.addEventListener('click',toggleEdit);
   ui.saveButton.addEventListener('click',saveHighRes);
+  ui.photoSaveButton.addEventListener('click',savePhotoFromDialog);
+  ui.photoSaveDownload.addEventListener('click',downloadPhotoFromDialog);
+  ui.photoSaveClose.addEventListener('click',closePhotoSave);
+  ui.photoSaveDialog.addEventListener('close',()=>{if(!ui.photoSaveDialog.open)clearPhotoSave();});
   bindSlider(ui.lightSlider,ui.lightValue,'light');
   bindSlider(ui.atmosphereSlider,ui.atmosphereValue,'atmosphere');
   bindSlider(ui.colorSlider,ui.colorValue,'color');
@@ -1047,18 +1053,79 @@ function downloadBlob(blob,name){
   finally{a.remove();setTimeout(()=>URL.revokeObjectURL(objectURL),30000);}
 }
 
+// iPadOSのデスクトップ表示にも対応する。タッチ対応Windowsは通常のPC保存のまま。
+function isAppleMobile(){
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent||'')||
+    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+}
+
+function photoShareFile(blob,name){
+  if(typeof File!=='function'||typeof navigator.share!=='function'||typeof navigator.canShare!=='function')return null;
+  try{
+    const file=new File([blob],name,{type:'image/png'});
+    return navigator.canShare({files:[file]})?file:null;
+  }catch(err){return null;}
+}
+
+function clearPhotoSave(){
+  const pending=pendingPhotoSave;pendingPhotoSave=null;
+  ui.photoSavePreview.removeAttribute('src');
+  // 長押しやダウンロードの処理中にURLを失効させない。
+  if(pending)setTimeout(()=>URL.revokeObjectURL(pending.url),30000);
+}
+
+function closePhotoSave(){
+  ui.photoSaveDialog.close();
+  clearPhotoSave();
+}
+
+function showPhotoSave(blob,name,file){
+  clearPhotoSave();
+  const url=URL.createObjectURL(blob);
+  pendingPhotoSave={blob,name,file,url};
+  ui.photoSavePreview.src=url;
+  ui.photoSaveButton.hidden=!file;
+  ui.photoSaveButton.disabled=false;
+  ui.photoSaveHint.textContent=file?
+    'Choose Save Image in the system menu, or touch and hold the image.':
+    'Touch and hold the image and choose Add to Photos, or download the PNG.';
+  if(!ui.photoSaveDialog.open)ui.photoSaveDialog.showModal();
+}
+
+async function savePhotoFromDialog(){
+  const pending=pendingPhotoSave;
+  if(!pending?.file||ui.photoSaveButton.disabled)return;
+  ui.photoSaveButton.disabled=true;
+  try{
+    // 新しいタップの有効時間内に、書き出し済みPNGを直接OSへ渡す。
+    await navigator.share({files:[pending.file]});
+    if(pendingPhotoSave===pending)closePhotoSave();
+  }catch(err){
+    if(pendingPhotoSave===pending&&err?.name!=='AbortError'){
+      ui.photoSaveHint.textContent='Photos menu unavailable. Touch and hold the image, or download the PNG.';
+    }
+  }finally{if(pendingPhotoSave===pending)ui.photoSaveButton.disabled=false;}
+}
+
+function downloadPhotoFromDialog(){
+  const pending=pendingPhotoSave;
+  if(!pending)return;
+  downloadBlob(pending.blob,pending.name);
+  closePhotoSave();
+}
+
 async function deliverImage(blob,name){
-  // 共有に失敗した場合は通常のPNG保存に切り替える。利用者が共有をキャンセルした場合は保存しない。
-  if(typeof File==='function'&&typeof navigator.share==='function'&&typeof navigator.canShare==='function'){
-    try{
-      const file=new File([blob],name,{type:'image/png'});
-      if(navigator.canShare({files:[file]})){
-        await navigator.share({files:[file],title:'Dream Catalogue'});
-        return;
-      }
-    }catch(err){if(err&&err.name==='AbortError')return;}
+  // PCではWeb Shareが使えても共有せず、ブラウザ標準のファイル保存へ。
+  if(!isAppleMobile()){downloadBlob(blob,name);return;}
+  const file=photoShareFile(blob,name);
+  // iOSはWebアプリから写真ライブラリに直接書き込めない。
+  // まだ操作の有効時間内ならOSの画像保存メニューを開く。
+  if(file&&navigator.userActivation?.isActive){
+    try{await navigator.share({files:[file]});return;}
+    catch(err){if(err?.name==='AbortError')return;}
   }
-  downloadBlob(blob,name);
+  // 高解像度出力で操作の有効時間が切れても再レンダリングせず保存できる。
+  showPhotoSave(blob,name,file);
 }
 
 async function saveHighRes(){
@@ -1084,7 +1151,7 @@ async function saveHighRes(){
     if(gl.isContextLost())throw new Error('Export graphics context lost. Choose a smaller SIZE.');
     const base=(APP.sourceName||'dream-catalogue').replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]+/gi,'_');
     const name=`${base}_${APP.mode.toLowerCase()}_${Date.now()}.png`;
-    // 共有ダイアログを開く前に高解像度の一時キャンバスを解放する。
+    // 保存UIを開く前に高解像度の一時キャンバスを解放する。
     g.remove();g=null;
     await deliverImage(blob,name);
   }catch(err){showError(err);}
