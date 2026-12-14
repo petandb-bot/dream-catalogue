@@ -1,15 +1,17 @@
-# Dream Catalogue v0.2.9 — Optical Atmospheres
+# Dream Catalogue v0.2.10 — Photographic Light
 
 A photographic atmosphere processor built with p5.js and WebGL.
 
-Open an image, select an optical engine, and use **REVEAL** to discover a new variation. **EDIT** controls the light, atmosphere, color and original image chroma. **BACK** restores previous variations; **SAVE** exports a high-resolution PNG.
+Open a photo and use **REVEAL** to discover variations. **EDIT** provides light, atmosphere, color and source color. **BACK** restores previous variations; **SAVE** exports a high-resolution PNG.
 
-- **HALO** — highlight-driven diffusion and film response.
-- **SMOKE** — uneven density, transmission and light scattering.
-- **VEIL** — subtle refraction and pearlescent transmission through an irregular membrane.
-- **PRISM** — local optical displacement and restrained spectral separation.
+The four engines are independent photographic treatments:
 
-All engines share a compact source-derived linear-light map, regenerated only when a new photo is opened. Optical scales remain relative to the image, not the render resolution.
+- **HALO** — film response, colored highlight diffusion and soft light leaks.
+- **SMOKE** — uneven vapor density, transmission and luminous scattering.
+- **VEIL** — translucent pearlescent color, soft film interference and milky light.
+- **PRISM** — dispersed spectral light extracted from the photograph.
+
+The original photograph is never warped, displaced or separated into shifted RGB channels. PRISM may move blurred *light-only* samples, not image detail. A shared compact optical atlas supplies illumination, but each engine has its own composition and color behavior.
 
 No build step. The PWA and mobile sharing workflow are retained.
 

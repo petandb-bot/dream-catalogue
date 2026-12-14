@@ -3,9 +3,9 @@
 window.DC_SCRIPT_LOADED = true;
 
 const APP = {
-  version: '0.2.9',
+  version: '0.2.10',
   mode: 'HALO',
-  params: { light: 60, atmosphere: 72, color: 82, sourceColor: 20 },
+  params: { light: 70, atmosphere: 82, color: 90, sourceColor: 18 },
   recipe: null,
   history: [],
   source: null,
@@ -30,14 +30,15 @@ uniform mat4 uModelViewProjectionMatrix;
 varying vec2 vTexCoord;
 void main(){vTexCoord=aTexCoord;gl_Position=uModelViewProjectionMatrix*vec4(aPosition,1.0);}`;
 
-/* 共通の光学処理。形状は画像短辺を単位とし、光の積算・透過はリニアRGBで行う。
-   フィルターの色調と光源由来の散乱を分離し、プレビューと書き出しで大きさを揃える。 */
-const OPTICS_COMMON = `
+/* 共通部分は入出力、光マップの読み出し、色・ノイズの基礎演算のみ。
+   各エンジンが固有の光の表現を持ち、元写真の座標はどのモードでも固定。 */
+const SHADER_COMMON = `
 precision highp float;
 varying vec2 vTexCoord;
 uniform sampler2D uTex;
 uniform sampler2D uOptics;
 uniform vec2 uOpticsSize;
+uniform vec3 uSceneLight;
 uniform vec2 uResolution;
 uniform float uLight;
 uniform float uAtmosphere;
@@ -70,29 +71,21 @@ float fbm4(vec2 p){
   for(int i=0;i<4;i++){v+=a*noise2(p);p=m*p+13.71;a*=.48;}
   return v;
 }
-vec3 tex(vec2 uv){return texture2D(uTex,clamp(uv,0.0,1.0)).rgb;}
+// 元画像は必ず現在の画素だけを読み出す。変形可能なのは光マップのみ。
+vec3 sourcePixel(){return texture2D(uTex,clamp(vTexCoord,0.0,1.0)).rgb;}
 vec3 toLinear(vec3 c){
   c=clamp(c,0.0,1.0);return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c));
 }
 vec3 toSRGB(vec3 c){
   c=clamp(c,0.0,1.0);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-.055,step(vec3(.0031308),c));
 }
-vec3 linTex(vec2 uv){return toLinear(tex(uv));}
 float sourceKeep(){return smoothstep(0.0,1.0,uSourceColor);}
 float opticalColor(){return uColor*(1.0-sourceKeep());}
-float edgeFade(vec2 uv){
-  vec2 p=min(uv,1.0-uv)/imageScale();
-  return smoothstep(0.0,.055,min(p.x,p.y));
-}
 vec3 palette(float t){
   t=clamp(t,0.0,1.0);
   vec3 a=mix(uC0,uC1,smoothstep(0.0,.36,t));
   vec3 b=mix(uC2,uC3,smoothstep(.60,1.0,t));
   return mix(a,b,smoothstep(.32,.70,t));
-}
-vec3 lightTint(float t,float amount){
-  vec3 p=toLinear(palette(t));p/=max(lum(p),.025);
-  return mix(vec3(1.0),clamp(p,.38,2.1),sat(amount*opticalColor()));
 }
 // リニアRGBで事前にぼかした実画像の光マップを補間する。
 // 4タイル: 近距離平均 / 近距離ハイライト / 広域平均 / 広域ハイライト。
@@ -115,18 +108,19 @@ vec3 addLight(vec3 scene,vec3 energy){
   vec3 room=max(vec3(1.0)-scene,vec3(.0001));
   return scene+room*(vec3(1.0)-exp(-max(energy,vec3(0.0))/room));
 }
-vec3 subtleGrade(vec3 base,float warm){
-  vec3 gain=mix(vec3(.91,.98,1.07),vec3(1.06,.98,.92),warm);
-  vec3 graded=base*mix(vec3(1.0),gain,opticalColor()*.26);
-  float yg=lum(graded),yb=lum(base);
-  return clamp(graded*(yb/max(yg,.0001)),0.0,1.0);
+vec3 screenLight(vec3 base,vec3 light){
+  return vec3(1.0)-(vec3(1.0)-clamp(base,0.0,1.0))*(vec3(1.0)-clamp(light,0.0,1.0));
 }
-vec3 finishImage(vec3 c,vec2 uv){
-  vec3 display=toSRGB(c);
-  // 粒子の大きさだけは出力画素単位の微細なディザとして扱う。
+vec3 colorLight(vec3 rgb,float amount){
+  return mix(vec3(1.0),clamp(rgb,0.0,1.0),sat(amount*opticalColor()));
+}
+float lightLevel(vec3 linearLight){return sqrt(max(lum(linearLight),0.0));}
+float ellipseField(vec2 p,vec2 c,vec2 size,float angle){
+  vec2 q=rot2(p-c,angle)/max(size,vec2(.01));return exp(-dot(q,q)*1.65);
+}
+vec3 finishDisplay(vec3 display,vec2 uv,float grainStrength){
   float grain=hash21(floor(uv*uResolution)+uSeed*17.0)-.5;
-  float amount=max(uLight,uAtmosphere)*.003;
-  return clamp(display+grain*amount,0.0,1.0);
+  return clamp(display+grain*max(uLight,uAtmosphere)*grainStrength,0.0,1.0);
 }
 `;
 
@@ -199,147 +193,162 @@ vec3 gradeFilm(vec3 base,float amount){
 
 `;
 
-// HALO: 元画像のハイライトを周囲へ拡散。独立したビームや光漏れは作らない。
-const HALO_FRAG = OPTICS_COMMON + FILM_GRADE + `
+// HALO — フィルム感光層のにじみと、画面端に残った柔らかい感光。
+// 光源を抽出して広げるだけで、写真自体の座標は一切動かさない。
+const HALO_FRAG = SHADER_COMMON + FILM_GRADE + `
 void main(){
-  vec2 uv=vTexCoord;
-  vec3 base=tex(uv);
+  vec2 uv=vTexCoord,p=opticalPoint(uv);
+  vec3 base=sourcePixel();
   if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
-  vec3 scene=toLinear(gradeFilm(base,sat(uColor*1.18)));
-  float radius=mix(.026,.095,uAtmosphere)*mix(.75,1.3,uH0.x);
-  LightField f=lightField(uv,radius);
-  float glow=lum(f.highlight);
-  float haze=uLight*uAtmosphere*smoothstep(.025,.45,glow)*.18;
-  vec3 outc=mix(scene,f.average,haze);
-  vec3 tint=lightTint(.20+.66*uH1.y,.40);
-  outc=addLight(outc,f.highlight*tint*uLight*(.48+.94*uAtmosphere));
-  gl_FragColor=vec4(finishImage(outc,uv),1.0);
+  vec3 scene=gradeFilm(base,sat(uColor*1.18));
+  vec3 near=mapSample(uv,vec2(1,0));
+  vec3 wide=mapSample(uv,vec2(1,1));
+  float core=lightLevel(near);
+  float spread=lightLevel(wide);
+  float halo=(core*.32+spread*(.24+.40*uAtmosphere))*uLight;
+  vec3 cool=mix(vec3(.56,.80,1.0),vec3(.72,.62,1.0),uH2.x);
+  vec3 warm=mix(vec3(1.0,.70,.82),vec3(1.0,.84,.54),uH1.y);
+  vec3 tint=colorLight(mix(cool,warm,uH0.w),.95);
+  vec3 outc=screenLight(scene,tint*halo);
+  // 大きな感光の斑は輪郭がなく、ハイライトとは異なる穏やかな色の余韻。
+  float side=step(.5,uH2.z);
+  vec2 c=(vec2(mix(-.22,1.22,side),mix(.05,.95,uH0.x))-.5)/imageScale();
+  float leak=ellipseField(p,c,vec2(mix(.60,1.0,uH1.x),mix(.38,.76,uH2.y)),(uH1.z-.5)*1.8);
+  float n=fbm4(p*.90+vec2(uSeed*.031,14.7));
+  float anchor=.10+.90*smoothstep(.012,.22,lum(uSceneLight));
+  vec3 leakTint=colorLight(mix(vec3(.53,.76,1.0),vec3(1.0,.52,.77),uH1.z),.92);
+  outc=screenLight(outc,leakTint*leak*(.42+.58*n)*uLight*uAtmosphere*anchor*.25);
+  gl_FragColor=vec4(finishDisplay(outc,uv,.005),1.0);
 }
 `;
 
-// SMOKE: 連続した濃度場と散乱。煙の柱、白い塗り、独立した光線を廃止。
-const SMOKE_FRAG = OPTICS_COMMON + `
+// SMOKE — 不均質な蒸気の層。独立した煙の柱ではなく、ゆるやかに重なる雲と細かな濃淡。
+// 透過率の変化と空気中の散乱で見せる。被写体の歪み・ぼかした二重像は使用しない。
+const SMOKE_FRAG = SHADER_COMMON + `
 void main(){
-  vec2 uv=vTexCoord;
-  vec2 q=opticalPoint(uv);
-  vec3 base=tex(uv);
+  vec2 uv=vTexCoord,q=opticalPoint(uv);
+  vec3 base=sourcePixel();
   if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
-  vec2 p=rot2(q,(uH0.x-.5)*2.6);
-  vec2 offset=vec2(uSeed*.071,uR1.x*11.0);
-  p+=vec2((uH1.y-.5)*.80,(uH2.x-.5)*.80);
-  vec2 flow=vec2(fbm4(p*1.35+offset),fbm4(p*1.35+offset+19.3))-.5;
-  p+=flow*mix(.52,.98,uH0.y);
-  float broad=fbm4(p*vec2(mix(1.05,1.75,uH0.z),mix(.85,1.65,uH1.x))+offset+4.5);
-  float billow=fbm4(p*vec2(3.05,4.5)+offset+25.6);
-  float detail=fbm4(p*vec2(7.0,9.5)+offset+53.1);
-  float field=.62*broad+.28*billow+.10*detail;
-  float threshold=mix(.24,.40,uR0.x);
-  float density=smoothstep(threshold,threshold+.30,field);
-  // 複数のスケールの濃淡を保持し、密度を白い不透明マスクへ飽和させない。
-  density*=.68+.32*billow;
-  float tau=uAtmosphere*(1.45*density+.42*density*density);
-  float trans=exp(-tau);
-  float scatterWeight=1.0-trans;
-
-  LightField f=lightField(uv,mix(.035,.12,uAtmosphere));
-  vec2 disp=flow*imageScale()*.004*uAtmosphere*density*edgeFade(uv);
-  vec3 transmitted=toLinear(subtleGrade(tex(uv+disp),uR0.y));
-  transmitted=mix(transmitted,f.average,scatterWeight*.14);
-
-  // 局所的に暗い場所では煙も暗く、明るい場所だけ白く輝く。
-  // 小さな環境光を残し、露光の少ない写真でも微かな煙の存在は保つ。
-  float ambientY=.012+lum(f.average)*.82;
-  vec3 ambient=mix(vec3(ambientY),f.average+vec3(.012),.33+.30*sourceKeep());
-  vec3 tint=lightTint(.30+.50*uR1.y,.18);
-  vec3 scatter=ambient*tint+f.highlight*tint*(.20+1.65*uLight);
-  vec3 outc=transmitted*trans+clamp(scatter,0.0,1.0)*scatterWeight;
-  outc=addLight(outc,f.highlight*tint*scatterWeight*uLight*.18);
-  gl_FragColor=vec4(finishImage(outc,uv),1.0);
+  vec2 p=rot2(q,(uH0.x-.5)*3.4);
+  vec2 off=vec2(uSeed*.071,uR1.x*13.0);
+  vec2 warp=vec2(fbm4(p*1.25+off),fbm4(p*1.25+off+19.7))-.5;
+  p+=warp*mix(.70,1.30,uH0.y);
+  p+=vec2((uH1.y-.5)*.80,(uH2.x-.5)*.65);
+  float macro=fbm4(p*vec2(1.20,1.95)+off+4.5);
+  float billow=fbm4(p*vec2(2.80,5.4)+off+25.6);
+  float fine=fbm4(p*vec2(7.5,11.0)+off+53.1);
+  float drift=(fbm4(vec2(p.x*1.14,uR0.y*7.0)+off)-.5)*.60;
+  float cloud=exp(-pow((p.y-drift-(uR0.z-.5)*.45)/mix(.32,.75,uH1.w),2.0)*1.20);
+  float field=.60*macro+.27*billow+.13*fine;
+  float threshold=mix(.24,.36,uR0.x);
+  float density=smoothstep(threshold,threshold+.27,field)*(.30+.70*cloud);
+  density*=.62+.38*billow;
+  float tau=uAtmosphere*density*mix(1.40,2.45,uR1.z);
+  float trans=exp(-tau),s=1.0-trans;
+  LightField f=lightField(uv,.065+.035*uAtmosphere);
+  vec3 neutral=mix(vec3(.91,.96,1.0),vec3(1.0,.96,.89),uR0.y);
+  vec3 vaporTint=colorLight(mix(neutral,palette(.48+.42*uR1.y),.26),.72);
+  vec3 ambient=vec3(.018+lum(uSceneLight)*.50+lum(f.average)*.33);
+  vec3 scatter=ambient*vaporTint*(.70+.45*uLight)+f.highlight*vaporTint*(.40+1.12*uLight);
+  vec3 src=toLinear(base);
+  vec3 outc=src*trans+clamp(scatter,0.0,1.0)*s;
+  // 薄い散乱光は実画像のハイライトのみに反応する。
+  outc=addLight(outc,f.highlight*vaporTint*s*uLight*.22);
+  gl_FragColor=vec4(finishDisplay(toSRGB(outc),uv,.004),1.0);
 }
 `;
 
-// VEIL: 一枚の不均一な膜の厚さと勾配から、透過・屈折・干渉色を導出する。
-const VEIL_FRAG = OPTICS_COMMON + `
-float thickness(vec2 p,vec2 offset){
-  float a=fbm4(p*vec2(1.10,2.0)+offset);
-  float b=fbm4(p*vec2(3.1,4.6)+offset+22.7);
-  return .72*a+.28*b;
-}
-vec3 interference(float phase,float amount){
-  vec3 g=vec3(.5)+.5*cos(6.2831853*(phase+vec3(.00,.33,.67)));
-  g/=max(lum(g),.12);
-  return mix(vec3(1.0),clamp(g,.50,1.55),sat(amount));
+// VEIL — 透明な膜を照らしたときの淡い乳光、色の干渉、柔らかな色の境界。
+// 形状場は色と光量のためだけに使用し、元写真を屈折・移動しない。
+const VEIL_FRAG = SHADER_COMMON + `
+vec3 pearlColor(float thickness,float seed){
+  vec3 spectrum=.56+.44*cos(6.2831853*(thickness+vec3(.00,.33,.67)));
+  float paletteWeight=(.55-.20*seed)*smoothstep(0.0,.15,thickness)*(1.0-smoothstep(.85,1.0,thickness));
+  return mix(spectrum,palette(thickness),paletteWeight);
 }
 void main(){
-  vec2 uv=vTexCoord;
-  vec2 q=opticalPoint(uv);
-  vec3 base=tex(uv);
+  vec2 uv=vTexCoord,q=opticalPoint(uv);
+  vec3 base=sourcePixel();
   if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
-  vec2 p=rot2(q,(uH0.x-.5)*3.0);
-  vec2 off=vec2(uSeed*.067,uR1.x*13.0);
-  vec2 warp=vec2(fbm4(p*1.12+off+8.0),fbm4(p*1.12+off+27.1))-.5;
-  p+=warp*.70;
-  float h=thickness(p,off);
-  float cover=fbm4(p*.71+off+51.0);
-  float m=smoothstep(.29,.62,cover*.65+h*.35);
-  float membrane=m*uAtmosphere;
-  // 同じ厚み関数の勾配で光を曲げる。円形レンズや虹色の線を別描画しない。
-  const float eps=.007;
-  vec2 grad=vec2(thickness(p+vec2(eps,0),off)-h,thickness(p+vec2(0,eps),off)-h)/eps;
-  grad=rot2(grad,-(uH0.x-.5)*3.0);
-  vec2 normal=grad/(1.0+length(grad));
-  float slope=length(normal);
-  vec2 disp=normal*imageScale()*membrane*mix(.022,.054,uH1.x)*edgeFade(uv);
-  vec3 refracted=toLinear(subtleGrade(tex(uv+disp),uR0.y));
-
-  LightField f=lightField(uv,mix(.022,.070,uAtmosphere));
-  float illumination=smoothstep(.018,.44,lum(f.average+f.highlight*.6));
-  float pearl=sat(slope*1.2)*membrane*illumination;
-  float phase=h*1.75+uR2.y*.90;
-  vec3 film=refracted*interference(phase,opticalColor()*membrane*(.14+.36*illumination)*(.45+.55*slope));
-  film*=lum(refracted)/max(lum(film),.0001);
-  film=clamp(film,0.0,1.0);
-  vec3 outc=film;
-  // 弱い曇りと反射も同じ膜・光源から生じるため、色のある輪郭を強制しない。
-  float haze=membrane*(.09+.14*uLight);
-  outc=mix(outc,f.average,haze);
-  vec3 tint=lightTint(.20+.70*h,.26);
-  outc=addLight(outc,(f.highlight*.80+f.average*.065)*tint*pearl*uLight*.65);
-  gl_FragColor=vec4(finishImage(outc,uv),1.0);
+  vec2 p=rot2(q,(uH0.x-.5)*2.9);
+  vec2 off=vec2(uSeed*.062,uR1.x*12.0);
+  vec2 warp=vec2(fbm4(p*.88+off+3.1),fbm4(p*.91+off+22.4))-.5;
+  p+=warp*.72;
+  float broad=fbm4(p*vec2(.66,1.15)+off+7.8);
+  float middle=fbm4(p*vec2(1.65,2.85)+off+31.0);
+  float thickness=sat(broad*.69+middle*.31);
+  float membrane=smoothstep(.23,.67,thickness)*uAtmosphere;
+  // 一枚の膜に含まれる二つの穏やかな厚さ領域。周期的な線や円弧は描かない。
+  float t=fract(.50+(thickness-.50)*1.74+p.x*.27+uR2.y);
+  vec3 pearl=pearlColor(t,uR2.x);
+  float luma=lum(base);
+  vec3 gain=colorLight(mix(vec3(.40),pearl,.90),.93);
+  gain/=max(lum(gain),.10);
+  vec3 toned=base*gain;
+  toned*=luma/max(lum(toned),.0001);
+  vec3 scene=mix(base,clamp(toned,0.0,1.0),membrane*(.38+.48*uColor));
+  // 淡い乳光は光を取り込んだ膜から生まれる。広い色の層は被写体を覆わず透過させる。
+  LightField f=lightField(uv,.05+.04*uAtmosphere);
+  float illumination=lightLevel(f.highlight);
+  float ambient=.021+.17*lightLevel(uSceneLight)+.11*lightLevel(f.average);
+  float milky=membrane*(ambient+.56*illumination*uLight)*(.55+.28*uLight);
+  vec3 tint=colorLight(mix(vec3(.97,.98,1.0),pearl,.90),.94);
+  vec3 outc=screenLight(scene,tint*milky);
+  float softArea=ellipseField(p,vec2((uR0.w-.5)*.66,(uR1.w-.5)*.60),vec2(.52,.72),uR0.y*1.6);
+  vec3 secondary=colorLight(pearlColor(fract(t+.20),uR1.z),.95);
+  outc=screenLight(outc,secondary*softArea*membrane*(.065+.20*illumination)*uLight);
+  gl_FragColor=vec4(finishDisplay(outc,uv,.003),1.0);
 }
 `;
 
-// PRISM: 元画像を屈折させる複数の光学領域。分光は屈折量に従属する。
-const PRISM_FRAG = OPTICS_COMMON + FILM_GRADE + `
-float zone(vec2 q,vec2 c,vec2 size,float a){
-  vec2 v=rot2(q-c,a)/max(size,vec2(.01));return exp(-dot(v,v)*1.8);
+// PRISM — 写真のハイライトを光として取り出し、拡散したスペクトルの層に変換する。
+// 移動・色分離する対象は光マップのみ。被写体の輪郭は固定する。
+const PRISM_FRAG = SHADER_COMMON + FILM_GRADE + `
+vec3 spectral(float t){
+  float phase=fract(t);
+  float w=.38*smoothstep(0.0,.15,phase)*(1.0-smoothstep(.85,1.0,phase));
+  return mix(.56+.44*cos(6.2831853*(phase+vec3(.00,.67,.33))),palette(phase),w);
 }
 void main(){
-  vec2 uv=vTexCoord;
-  vec2 q=opticalPoint(uv),sc=imageScale();
-  vec3 base=tex(uv);
+  vec2 uv=vTexCoord,q=opticalPoint(uv),sc=imageScale();
+  vec3 base=sourcePixel();
   if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
+  vec3 scene=gradeFilm(base,sat(uColor*.68));
   float a0=mix(-2.65,2.65,uH0.x),a1=a0+mix(.62,1.46,uH1.x),a2=a0-mix(.54,1.24,uH2.x);
+  vec2 d0=vec2(cos(a0),sin(a0)),d1=vec2(cos(a1),sin(a1)),d2=vec2(cos(a2),sin(a2));
   vec2 c0=(vec2(uH0.y,uH1.y)-.5)/sc;
   vec2 c1=(vec2(uH2.y,uH0.w)-.5)/sc;
   vec2 c2=(vec2(uH1.z,uH2.w)-.5)/sc;
-  float z0=zone(q,c0,vec2(mix(.19,.39,uH0.z),mix(.11,.28,uH1.w)),a0);
-  float z1=zone(q,c1,vec2(mix(.15,.34,uH1.x),mix(.10,.27,uH2.z)),a1);
-  float z2=zone(q,c2,vec2(mix(.14,.31,uH2.x),mix(.09,.24,uH0.y)),a2);
-  float coverage=1.0-exp(-(z0+z1+z2)*1.3);
-  float strength=uAtmosphere*coverage;
-  vec2 d0=vec2(cos(a0),sin(a0)),d1=vec2(cos(a1),sin(a1)),d2=vec2(cos(a2),sin(a2));
-  vec2 direction=(d0*z0+d1*z1+d2*z2)/max(z0+z1+z2,.001);
-  vec2 disp=direction*sc*strength*mix(.013,.096,uLight)*edgeFade(uv);
-  vec2 dispersion=disp*opticalColor()*mix(.12,.47,uR0.x);
-  vec3 raw=vec3(tex(uv+disp+dispersion).r,tex(uv+disp).g,tex(uv+disp-dispersion).b);
-  vec3 film=toLinear(gradeFilm(raw,sat(uColor*1.12)));
-  vec3 outc=film;
-  LightField f=lightField(uv+disp,mix(.018,.060,uAtmosphere));
-  float caustic=coverage*(1.0-coverage)*4.0;
-  vec3 tint=lightTint(.20+.70*uH2.y,.40);
-  outc=addLight(outc,f.highlight*tint*uLight*strength*(.16+.40*caustic));
-  gl_FragColor=vec4(finishImage(outc,uv),1.0);
+  float z0=ellipseField(q,c0,vec2(mix(.22,.46,uH0.z),mix(.16,.34,uH1.w)),a0);
+  float z1=ellipseField(q,c1,vec2(mix(.20,.39,uH1.x),mix(.15,.32,uH2.z)),a1);
+  float z2=ellipseField(q,c2,vec2(mix(.18,.34,uH2.x),mix(.13,.27,uH0.y)),a2);
+  float shift=mix(.032,.155,uLight)*(.52+.48*uAtmosphere);
+  float n=fbm4(q*1.28+vec2(uSeed*.033,18.4));
+  // 既にぼかしたハイライトだけを光学領域に分配する。
+  float g0=lightLevel(mapSample(uv+d0*sc*shift,vec2(1,1)));
+  float g1=lightLevel(mapSample(uv-d1*sc*shift*.75,vec2(1,1)));
+  float g2=lightLevel(mapSample(uv+d2*sc*shift*.62,vec2(1,1)));
+  vec3 t0=colorLight(spectral(.08+uH0.w+n*.46),.98);
+  vec3 t1=colorLight(spectral(.43+uH1.y+n*.37),.98);
+  vec3 t2=colorLight(spectral(.77+uH2.w+n*.40),.98);
+  float amount=uLight*uAtmosphere;
+  vec3 outc=screenLight(scene,t0*z0*g0*amount*.90+t1*z1*g1*amount*.78+t2*z2*g2*amount*.72);
+  // 一つの方向に分光した広域光を加える。色の分離は光マップ内だけで生じ、
+  // 元画像に複製や色ずれの輪郭は作らない。
+  float redGlow=lightLevel(mapSample(uv-d0*sc*shift*1.45,vec2(1,1)));
+  float cyanGlow=lightLevel(mapSample(uv+d0*sc*shift*.72,vec2(1,1)));
+  vec3 redTint=colorLight(spectral(.13+n*.19),1.0);
+  vec3 cyanTint=colorLight(spectral(.61+n*.19),1.0);
+  outc=screenLight(outc,(redTint*redGlow*.30+cyanTint*cyanGlow*.27)*amount*(.36+.64*sat(z0+z1+z2)));
+  // 透過する色の薄い広がり、光源のない場所でも控えめな色調を残す。
+  float field=sat(z0*.55+z1*.42+z2*.36);
+  float phase=.15+dot(q,d0)*.50+n*.36+uR1.y*.55;
+  float available=.05+.95*smoothstep(.018,.28,lum(uSceneLight));
+  vec3 wash=colorLight(spectral(phase),.85);
+  outc=screenLight(outc,wash*field*amount*(.05+.15*available));
+  float bloom=lightLevel(mapSample(uv,vec2(1,0)));
+  outc=screenLight(outc,colorLight(spectral(.25+n*.45),.68)*bloom*uLight*(.15+.13*uAtmosphere));
+  gl_FragColor=vec4(finishDisplay(outc,uv,.004),1.0);
 }
 `;
 
@@ -487,11 +496,13 @@ function buildOptics(img){
   ctx.drawImage(img.canvas,0,0,w,h);
   const rgba=ctx.getImageData(0,0,w,h).data;
   const src=new Float32Array(w*h*LIGHT_CHANNELS);
+  const mean=[0,0,0];
   for(let i=0,j=0;i<rgba.length;i+=4,j+=LIGHT_CHANNELS){
     const r=SRGB_TO_LINEAR[rgba[i]],g=SRGB_TO_LINEAR[rgba[i+1]],b=SRGB_TO_LINEAR[rgba[i+2]];
     const y=r*.2126+g*.7152+b*.0722;
     const hi=smooth01((y-.075)/(.68-.075));
     src[j]=r;src[j+1]=g;src[j+2]=b;
+    mean[0]+=r;mean[1]+=g;mean[2]+=b;
     src[j+3]=r*hi;src[j+4]=g*hi;src[j+5]=b*hi;
   }
   const shortSide=Math.max(2,Math.min(w,h));
@@ -506,7 +517,7 @@ function buildOptics(img){
   atlas.updatePixels();
   // 元の写真と同じ上下方向のp5.Imageを使う。
   canvas.width=canvas.height=0;
-  return {image:atlas,width:w,height:h};
+  return {image:atlas,width:w,height:h,sceneLight:mean.map(v=>v/(w*h))};
 }
 
 // p5 1.11 RendererGL は元画像をキーにテクスチャを保持する。
@@ -624,7 +635,7 @@ function pulseButton(){ui.revealButton.animate([{transform:'translateX(0)'},{tra
 
 function setUniforms(sh,w,h){
   const values={
-    uTex:APP.source,uOptics:APP.optics.image,uOpticsSize:[APP.optics.width,APP.optics.height],
+    uTex:APP.source,uOptics:APP.optics.image,uOpticsSize:[APP.optics.width,APP.optics.height],uSceneLight:APP.optics.sceneLight,
     uResolution:[w,h],uLight:APP.params.light/100,uAtmosphere:APP.params.atmosphere/100,
     uColor:APP.params.color/100,uSourceColor:APP.params.sourceColor/100,uSeed:APP.recipe.seed,
     uH0:APP.recipe.h0,uH1:APP.recipe.h1,uH2:APP.recipe.h2,uR0:APP.recipe.r0,uR1:APP.recipe.r1,uR2:APP.recipe.r2,
