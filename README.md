@@ -40,3 +40,14 @@ The existing 0–100 LIGHT, ATMOSPHERE and COLOR controls gain progressive headr
 ## v0.2.8.9 — Continuous Veil
 
 VEIL is rebuilt around two broad, analytic gradients of transmitted light. No spatial noise, phase wrapping, geometric masks, pixel grain or displaced neighbor sampling is used; the original pixel is sampled once. Recipe-dependent tints and a bounded continuous color/illumination response preserve the photograph's detail and avoid abrupt artificial color boundaries in skies. The EDIT headroom remains available. HALO, SMOKE, PRISM and save behavior are unchanged.
+
+## v0.2.9.0 — Four Optical Engines
+
+Each mode now has its own shader module under `engines/` and its own light, atmosphere, color response and optical compositing method.
+
+- HALO: original film-color response, latent exposure, halation and broad off-frame light leakage.
+- PRISM: sampled light energy projected as wavelength-separated caustics, soft diffraction ribbons and optical ghosts. No projected copy of the photograph.
+- SMOKE: rising, layered vapor with optical depth, neutral scattering and internal shadow.
+- VEIL: continuous chromatic absorption and soft reflection through a translucent film, without procedural edges or cell masks.
+
+The original photograph's coordinates, REVEAL recipe generation, EDIT controls, source-color control, preview/export sizes, PNG saving and stability protections remain. Earlier releases remain in Git history. Run `node --test tests/stability.test.cjs` for regression checks.

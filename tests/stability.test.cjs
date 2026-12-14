@@ -4,7 +4,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const {createHash}=require('node:crypto');
-const source=fs.readFileSync(path.join(__dirname,'../sketch.js'),'utf8');
+const modes=['HALO','PRISM','SMOKE','VEIL'];
+const engineSource=mode=>fs.readFileSync(path.join(__dirname,'../engines',mode.toLowerCase()+'.js'),'utf8');
+const appSource=fs.readFileSync(path.join(__dirname,'../sketch.js'),'utf8');
+const source=modes.map(engineSource).join('\n')+'\n'+appSource;
 
 function harness(overrides={}){
   const actions=[],timers=new Map();
@@ -24,7 +27,7 @@ function harness(overrides={}){
     ...overrides
   };
   const ctx=vm.createContext(sandbox);
-  vm.runInContext(source+`\nwindow.test={APP,IDS,VERT,HALO_FRAG,SMOKE_FRAG,VEIL_FRAG,PRISM_FRAG,HALO_COMMON,SMOKE_COMMON,VEIL_COMMON,PRISM_COMMON,EDIT_HEADROOM,SPECTRA,makeRecipe,setUniforms,
+  vm.runInContext(source+`\nwindow.test={APP,IDS,VERT,HALO_FRAG,SMOKE_FRAG,VEIL_FRAG,PRISM_FRAG,SPECTRA,makeRecipe,setUniforms,
   defaults:APP.params,handleFile,saveHighRes,setMode,reveal,goBack,setBusy,validateExportSize,deliverImage,isAppleMobile,savePhotoFromDialog,downloadPhotoFromDialog,closePhotoSave,canvasToBlob,bindSlider,windowResized,
   setUI:value=>ui=value};`,ctx);
   const t=ctx.window.test;
@@ -38,17 +41,10 @@ function harness(overrides={}){
   return {t,ui,ctx,actions,timers,gl};
 }
 
-test('HALO, SMOKE, PRISM, edit headroom, vertex shader, spectra, recipe, save logic, uniforms and defaults remain byte-identical',()=>{
+test('vertex shader, spectra, recipe, save logic, uniforms and defaults remain byte-identical',()=>{
   const {t}=harness();
   const baseline={
     VERT:'a5bb13f3968d0a43b2fee98347cf87464b08b8a984cc27772931ecf0bebbd4dd',
-    HALO_COMMON:'0cb45acba330629ac6266d8840c7b6b71591f6d499d46f5930a79f02c4b6355f',
-    SMOKE_COMMON:'d838b7758834469d7d5e60dcc381dc7e42f662dfe3be673abf36f194a33e3afe',
-    HALO_FRAG:'bbcc762c0a1f1679a42a8f94f34178652ef63738b241ba7c5117d94f5f1fb888',
-    SMOKE_FRAG:'dfdd4ac5a66373fb571037d5005ee450917408bc2a89ff2ab130d7b2fa2bdd14',
-    PRISM_FRAG:'dedddf77c263fd605c2fab07af836ffed542aeec4d92b57bbc7343620a2caaac',
-    EDIT_HEADROOM:'c48390920965f2671237c2096ae85a265acf33f4face0e9c153e916ee50780bc',
-    PRISM_COMMON:'ba60b66ec05154a6112e2534c0b325ea0de46f26df171f9d88a45afb1d230a9d',
     saveHighRes:'ae381f0f4702ce5e25de0b12ed4649bc272540635dd5ef212e072696e468ae71',
     deliverImage:'f11fe468760180f95947f8d7b3227550d562fc5ff79acc868a3efe27b07db25e',
     setUniforms:'4ace6f27a9b53c4854fe15c8a4ddcbbb6a9073c0e50c37e71972f84583ca5880',
@@ -198,7 +194,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.8.9','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.9.0','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -209,25 +205,66 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   assert.equal((await promise).status,404);assert.deepEqual(put,[]);
 });
 
-test('VEIL and SMOKE retain independent fields and fixed source sampling',()=>{
+test('each optical engine lives in its own script, loaded before the app and precached',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+  const sw=fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8');
+  for(const mode of modes){
+    const file='./engines/'+mode.toLowerCase()+'.js';
+    assert.ok(html.includes('src="'+file+'"'));
+    assert.ok(html.indexOf('src="'+file+'"')<html.indexOf('src="./sketch.js"'));
+    assert.ok(sw.includes("'"+file+"'"));
+    const code=engineSource(mode);
+    assert.ok(code.includes('const '+mode+'_FRAG ='));
+    for(const other of modes.filter(m=>m!==mode))assert.ok(!code.includes(other+'_FRAG'));
+    assert.ok(!appSource.includes('const '+mode+'_FRAG'));
+    assert.ok(!code.includes('EDIT_HEADROOM'));
+  }
+});
+
+test('all modes preserve the photo coordinates and only displace scalar illumination',()=>{
   const {t}=harness();
-  assert.match(t.SMOKE_FRAG,/float smokeTrail\(/);
-  assert.match(t.VEIL_FRAG,/float veilRamp\(/);
-  assert.doesNotMatch(t.SMOKE_FRAG,/veilRamp/);
-  assert.doesNotMatch(t.VEIL_FRAG,/smokeTrail/);
-  const smoke=t.SMOKE_FRAG.slice(t.SMOKE_FRAG.lastIndexOf('void main()'));
-  const veil=t.VEIL_FRAG.slice(t.VEIL_FRAG.lastIndexOf('void main()'));
-  assert.equal((smoke.match(/texM\(/g)||[]).length,1);
-  assert.match(smoke,/vec3 base=texM\(uv\)/);
+  for(const mode of modes){
+    const shader=t[mode+'_FRAG'];
+    const main=shader.slice(shader.lastIndexOf('void main()'));
+    assert.equal((main.match(/\btexM?\(/g)||[]).length,1,mode);
+    assert.match(main,/vec3 base=texM?\(uv\)/);
+    assert.match(main,/gl_FragColor=vec4\(base,1.0\);return/);
+    assert.doesNotMatch(main,/vec3 warped|vec3 refr|texture2D\(/);
+  }
+  assert.match(t.HALO_FRAG,/float y=lum\(tex\(uv\)\)/);
+  assert.match(t.PRISM_FRAG,/float y=lum\(tex\(uv\)\)/);
   assert.match(t.SMOKE_FRAG,/float diffuseLight\(/);
-  assert.equal((veil.match(/\btex\(/g)||[]).length,1);
-  assert.match(veil,/vec3 base=tex\(uv\)/);
+  assert.match(t.SMOKE_FRAG,/lum\(texM\(/);
   assert.equal((t.VEIL_FRAG.match(/texture2D\(/g)||[]).length,1);
   assert.match(t.VEIL_FRAG,/texture2D\(uTex,uv\)/);
-  for(const main of [smoke,veil]){
-    assert.match(main,/gl_FragColor=vec4\(base,1.0\);return/);
-    assert.doesNotMatch(main,/sampleBlur|ldisp|vec3 warped/);
+});
+
+test('HALO is film chemistry; PRISM is dispersed light; SMOKE is scatter; VEIL is absorption',()=>{
+  const {t}=harness();
+  const exclusive={
+    HALO:['filmResponse','latentLight','sourceColorMix'],
+    PRISM:['dispersedLight','wavelength','spectralRibbon'],
+    SMOKE:['smokeTrail','transmission','forwardScatter'],
+    VEIL:['veilRamp','absorption','thickness']
+  };
+  for(const mode of modes){
+    const shader=t[mode+'_FRAG'];
+    for(const symbol of exclusive[mode])assert.ok(shader.includes(symbol),mode+' lacks '+symbol);
+    for(const other of modes.filter(m=>m!==mode)){
+      for(const symbol of exclusive[other].filter(s=>!['transmission','thickness'].includes(s)))assert.ok(!shader.includes(symbol),mode+' contains '+symbol);
+    }
   }
+  assert.match(t.SMOKE_FRAG,/base\*transmission\+scattered\*\(1.0-transmission\)/);
+  assert.match(t.PRISM_FRAG,/vec3 linear=base\*base/);
+  assert.match(t.VEIL_FRAG,/exp\(-absorption\*/);
+});
+
+test('VEIL uses continuous, nonperiodic transmission without geometry or coordinate remapping',()=>{
+  const {t}=harness();
+  const shader=t.VEIL_FRAG.replace(/\/\/[^\n]*/g,'');
+  assert.doesNotMatch(shader,/\b(?:fract|floor|mod|step|smoothstep|hash21|noise2|fbm4|grain|mirrorUV|diffuseLight|arcGlow|interferenceGain|spectralColor|fold0|lensC0|blob)\s*\(/);
+  assert.doesNotMatch(shader,/\bphase\b/);
+  assert.match(shader,/return \.5\+\.5\*x\/sqrt\(x\*x\+width\*width\)/);
 });
 
 test('HALO and PRISM receive existing recipe families and palettes, without changing the uniform bindings',()=>{
@@ -240,58 +277,6 @@ test('HALO and PRISM receive existing recipe families and palettes, without chan
     if(mode==='SMOKE'||mode==='VEIL')for(const key of ['r1','r2'])assert.deepEqual(values['u'+key.toUpperCase()],t.APP.recipe[key]);
   }
 });
-test('HALO retains the original profile and PRISM separates projected light only',()=>{
-  const {t}=harness();
-  assert.match(t.HALO_FRAG,/float developed=step\(\.20,uR0.x\)/);
-  assert.match(t.HALO_FRAG,/float leakProfile/);
-  assert.match(t.PRISM_FRAG,/float causticProfile/);
-  assert.match(t.PRISM_FRAG,/float fanProfile/);
-  assert.match(t.PRISM_FRAG,/float ghostProfile/);
-  const main=t.PRISM_FRAG.slice(t.PRISM_FRAG.lastIndexOf('void main()'));
-  assert.equal((main.match(/\btex\(/g)||[]).length,1);
-  assert.match(main,/vec3 base=tex\(uv\)/);
-  assert.doesNotMatch(main,/texM\(|vec3 refr/);
-  assert.match(main,/softHighlight\(uv[+-]v[0-2]/);
-});
-
-test('VEIL uses analytic broad gradients without procedural cell noise, periodic masks or displaced light samples',()=>{
-  const {t}=harness();
-  const shader=t.VEIL_FRAG.replace(/\/\/[^\n]*/g,'');
-  assert.doesNotMatch(shader,/\b(?:fract|floor|mod|step|smoothstep|hash21|noise2|fbm4|grain|mirrorUV|diffuseLight|arcGlow|interferenceGain|spectralColor|fold0|lensC0|blob)\s*\(/);
-  assert.doesNotMatch(shader,/\bphase\b/);
-  assert.match(shader,/float x=dot\(uv-\.5,axis\)\+offset/);
-  assert.match(shader,/return \.5\+\.5\*x\/sqrt\(x\*x\+width\*width\)/);
-  assert.match(shader,/mix\(veilTintA\(\),veilTintB\(\),colorPosition\)/);
-  assert.match(shader,/vec3 gain=exp\(chroma\*/);
-  assert.match(shader,/vec3 film=base\*gain\/\(vec3\(1\.0\)\+base\*\(gain-vec3\(1\.0\)\)\)/);
-  assert.match(shader,/vec3 outc=vec3\(1\.0\)-\(vec3\(1\.0\)-film\)\*exp\(-energy\)/);
-});
-
-test('SMOKE keeps a smooth density response and a continuous color seam',()=>{
-  const {t}=harness();
-  assert.match(t.SMOKE_FRAG,/float density=\(1\.0-exp\(/);
-  assert.match(t.SMOKE_FRAG,/vec3 trans=exp\(/);
-  assert.match(t.SMOKE_FRAG,/vec3 seam=mix\(uC3,uC0,\.5\)/);
-  assert.doesNotMatch(t.SMOKE_FRAG,/\bphase\s*=\s*fract\s*\(/);
-});
-
-test('all modes apply high-end headroom to light, atmosphere and color only',()=>{
-  const {t}=harness();
-  assert.match(t.EDIT_HEADROOM,/return \.64\*pow\(clamp\(\(v-standard\)\/\(1\.0-standard\),0\.0,1\.0\),1\.35\)/);
-  assert.match(t.EDIT_HEADROOM,/if\(extra<=0\.0\)return energy/);
-  assert.match(t.EDIT_HEADROOM,/if\(extra<=0\.0\)return tint/);
-  for(const mode of ['HALO','PRISM','SMOKE','VEIL']){
-    const shader=t[mode+'_FRAG'];
-    assert.match(shader,/editBoost\(uLight,\.70\)/);
-    assert.match(shader,/editBoost\(uAtmosphere,\.82\)/);
-    assert.match(shader,/editBoost\(uColor,\.90\)/);
-    assert.doesNotMatch(shader,/editBoost\(uSourceColor/);
-  }
-  assert.match(t.HALO_FRAG,/float highlightRoom=/);
-  assert.match(t.PRISM_FRAG,/float highlightRoom=/);
-  assert.match(t.SMOKE_FRAG,/float highlightRoom=/);
-});
-
 test('EDIT keeps the original 0–100 controls and sends normalized values to all shaders',()=>{
   const {t}=harness();
   const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');

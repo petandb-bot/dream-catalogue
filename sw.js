@@ -1,6 +1,6 @@
-const CACHE='dream-catalogue-v0.2.8.9';
+const CACHE='dream-catalogue-v0.2.9.0';
 const PREFIX='dream-catalogue-';
-const CORE=['./','./index.html','./style.css','./sketch.js','./manifest.webmanifest','./icons/icon-180.png','./icons/icon-192.png','./icons/icon-512.png'];
+const CORE=['./','./index.html','./style.css','./sketch.js','./engines/halo.js','./engines/prism.js','./engines/smoke.js','./engines/veil.js','./manifest.webmanifest','./icons/icon-180.png','./icons/icon-192.png','./icons/icon-512.png'];
 const P5='https://cdn.jsdelivr.net/npm/p5@1.11.13/lib/p5.min.js';
 const CORE_URLS=new Set(CORE.map(path=>new URL(path,self.registration.scope).href));
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));
