@@ -3,7 +3,7 @@
 window.DC_SCRIPT_LOADED = true;
 
 const APP = {
-  version: '0.2.8.8',
+  version: '0.2.8.9',
   mode: 'HALO',
   params: { light: 70, atmosphere: 82, color: 90, sourceColor: 18 },
   recipe: null,
@@ -740,94 +740,62 @@ uniform vec3 uC1;
 uniform vec3 uC2;
 uniform vec3 uC3;
 
-float sat(float x){return clamp(x,0.0,1.0);}
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
-vec2 mirrorUV(vec2 uv){vec2 q=mod(uv,2.0);return 1.0-abs(q-1.0);}
-vec3 texM(vec2 uv){return texture2D(uTex,mirrorUV(uv)).rgb;}
-float hash21(vec2 p){p=fract(p*vec2(123.34,345.45));p+=dot(p,p+34.345);return fract(p.x*p.y);}
-float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);float a=hash21(i),b=hash21(i+vec2(1,0)),c=hash21(i+vec2(0,1)),d=hash21(i+vec2(1,1));return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
-float fbm4(vec2 p){float v=0.0,a=.52;mat2 m=mat2(1.57,1.11,-1.11,1.57);for(int i=0;i<4;i++){v+=a*noise2(p);p=m*p+13.71;a*=.48;}return v;}
-vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
-// 元画像の細部ではなく、周辺の光量だけを抽出する。距離は画像の短辺に合わせる。
-float diffuseLight(vec2 uv,float radius){
-  vec2 r=radius*min(uResolution.x,uResolution.y)/uResolution;
-  float s=lum(texM(uv))*.12;
-  s+=lum(texM(uv+r*vec2(1,0)))*.12;s+=lum(texM(uv-r*vec2(1,0)))*.12;
-  s+=lum(texM(uv+r*vec2(0,1)))*.12;s+=lum(texM(uv-r*vec2(0,1)))*.12;
-  s+=lum(texM(uv+r*vec2(.64,.64)))*.10;s+=lum(texM(uv-r*vec2(.64,.64)))*.10;
-  s+=lum(texM(uv+r*vec2(.64,-.64)))*.10;s+=lum(texM(uv+r*vec2(-.64,.64)))*.10;
-  return s;
-}
-vec3 softShoulder(vec3 c){return c/(vec3(1.0)+max(c-vec3(.72),vec3(0.0))*.90);}
-float grain(vec2 uv){return hash21(floor(uv*uResolution)+uSeed*17.0)-.5;}
-vec3 sourceColorRecovery(vec3 base,vec3 processed){float keep=sat(uSourceColor);keep=keep*keep*(3.0-2.0*keep);float yp=max(lum(processed),.002),yb=max(lum(base),.018);vec3 src=clamp(base*(yp/yb),0.0,1.30);vec3 pc=processed-vec3(yp);vec3 sc=src-vec3(lum(src));return clamp(vec3(yp)+mix(pc,sc,keep),0.0,1.30);}
-vec3 veilGrade(vec3 base){float y=lum(base);vec3 gain=mix(vec3(.97,1.00,1.04),vec3(1.03,.98,1.00),uR0.y);vec3 q=base*mix(vec3(1.0),gain,.04+.10*uColor);float yy=max(lum(q),.002);q*=max(y,.004)/yy;return sourceColorRecovery(base,q);}
+vec3 tex(vec2 uv){return texture2D(uTex,uv).rgb;}
 
-// 端点の異なる色列を循環させない。Bezier型の連続補間で色をつなぐ。
-vec3 veilPalette(float t){
-  float k=clamp(t,0.0,1.0);
-  vec3 a=mix(uC0,uC1,k),b=mix(uC1,uC2,k),c=mix(uC2,uC3,k);
-  return mix(mix(a,b,k),mix(b,c,k),k);
+// 画面全体に広がる連続勾配。格子・乱数ノイズ・位相・輪郭マスクを使わない。
+// 傾きは広い範囲に制限し、色面が細い境界で接することがないようにする。
+float veilRamp(vec2 uv,float angle,float offset,float width){
+  vec2 axis=vec2(cos(angle),sin(angle));
+  float x=dot(uv-.5,axis)+offset;
+  return .5+.5*x/sqrt(x*x+width*width);
 }
-// 連続した波長の応答。位相をfractで折り返さず、周期関数のまま使う。
-vec3 transmittedTint(float phase,float palettePosition){
-  vec3 pearl=.58+.42*cos(6.2831853*(phase+vec3(.00,.333333,.666667)));
-  return mix(veilPalette(palettePosition),pearl,.52);
+
+// 色はレシピごとに固定した二色。画面内の色は非周期の連続補間のみで変化。
+vec3 veilTintA(){
+  vec3 pearl=mix(vec3(.43,.67,1.0),vec3(1.0,.51,.78),uR2.y);
+  return mix(mix(uC0,uC1,.62),pearl,.60);
+}
+vec3 veilTintB(){
+  vec3 pearl=mix(vec3(.45,1.0,.75),vec3(1.0,.89,.49),uR2.z);
+  return mix(mix(uC2,uC3,.54),pearl,.61);
 }
 `;
 
 const VEIL_FRAG = VEIL_COMMON + EDIT_HEADROOM + `
 void main(){
-  vec2 uv=vTexCoord;vec3 base=texM(uv);
+  vec2 uv=vTexCoord;vec3 base=tex(uv);
   if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
   float lightBoost=editBoost(uLight,.70);
   float airBoost=editBoost(uAtmosphere,.82);
   float colorBoost=editBoost(uColor,.90);
-  vec3 graded=veilGrade(base);
 
-  // 透過する光の厚みを、広い非周期の場として構成する。
-  // 写真の座標に変形を加えたり、折り目・楕円・円弧を描画したりしない。
-  vec2 sc=min(uResolution.x,uResolution.y)/uResolution;
-  vec2 q=(uv-.5)/sc;
-  float angle=mix(-1.15,1.15,uH0.x);
-  vec2 p=rot2(q,angle);
-  vec2 seed=vec2(uSeed*.016,12.1+uR0.y*9.0);
-  vec2 flow=vec2(fbm4(p*.61+seed),fbm4(p*.67+seed+21.0))-.5;
-  p+=flow*.42;
-  float broad=fbm4(p*vec2(.58,1.02)+seed+3.7);
-  float layer=fbm4(rot2(q,(uR1.x-.5)*1.7)*vec2(.88,1.25)+seed+26.3);
-  float detail=fbm4(p*vec2(1.32,1.92)+seed+47.1);
-  float depth=broad*.62+layer*.30+detail*.08;
-  float permeability=smoothstep(.13,.85,depth);
-  float membrane=(1.0-exp(-permeability*(.55+1.72*uAtmosphere)*(1.0+.70*airBoost)))*(.16+.84*uAtmosphere);
+  // 異なる方向の大きな透過勾配を重ねる。どちらも全面に広がり、図形の境界を持たない。
+  float angle=uH0.x*6.2831853;
+  float depthA=veilRamp(uv,angle,mix(-.24,.24,uH1.x),mix(.40,.68,uH0.z));
+  float depthB=veilRamp(uv,angle+mix(1.02,2.32,uR1.x),mix(-.24,.24,uH2.x),mix(.44,.76,uR1.z));
+  float depth=.16+.76*(depthA*.70+depthB*.30);
+  float membrane=(1.0-exp(-depth*(.45+1.85*uAtmosphere)*(1.0+.68*airBoost)))*(.15+.85*uAtmosphere);
+  float colorPosition=.04+.92*(depthA*.22+depthB*.78);
+  vec3 tint=mix(veilTintA(),veilTintB(),colorPosition);
 
-  // 二層の透過光は位相が連続して変化する。パレットが切り替わる境目は存在しない。
-  float phase=uR2.z+(broad-.5)*.82+(layer-.5)*.54+p.x*.13;
-  vec3 tint0=transmittedTint(phase,smoothstep(.10,.87,broad));
-  vec3 tint1=transmittedTint(phase+.27+(detail-.5)*.24,smoothstep(.12,.89,layer));
-  vec3 tint=mix(tint0,tint1,.22+.33*layer);
-  float colorAmount=uColor*(1.0-.64*uSourceColor);
-  vec3 chroma=tint-vec3(lum(tint));
-  // 中間調を中心に着色し、非常に暗い部分と白い部分の階調を残す。
+  // 中間調の色だけをゆっくり変える。無理なRGB加算や段階的なトーン圧縮を避ける。
   float y=lum(base);
-  float toneWeight=.48+.52*(1.0-smoothstep(.74,1.0,y));
-  vec3 gain=vec3(1.0)+chroma*colorAmount*membrane*toneWeight*1.02*(1.0+.75*colorBoost+.15*airBoost);
-  vec3 film=graded*gain;
-  float fy=max(lum(film),.002);
-  film*=mix(1.0,max(lum(graded),.002)/fy,.78);
-  vec3 outc=mix(graded,film,.72+.21*uAtmosphere);
+  float colorAmount=uColor*(1.0-.82*uSourceColor);
+  vec3 chroma=tint-vec3(lum(tint));
+  vec3 gain=exp(chroma*colorAmount*membrane*(1.82+1.10*colorBoost+.21*airBoost));
+  // 0と1を保持する連続的な有理式。チャンネルの明部も急なクリップを起こさない。
+  vec3 film=base*gain/(vec3(1.0)+base*(gain-vec3(1.0)));
 
-  // 周囲の明るさから拡散光だけを抽出し、透過面の色を薄く重ねる。
-  // 反射や光の染みは場の厚みと照明に対応し、独立した幾何図形にしない。
-  float illumination=diffuseLight(uv,mix(.032,.067,uH2.z));
-  vec3 scatteredTint=mix(vec3(.97,.98,1.0),tint,.40+.31*colorAmount);
-  float reflection=membrane*uLight*(.022+.205*sqrt(illumination))*(.70+.30*uAtmosphere)*(1.0+.90*lightBoost+.14*airBoost);
-  vec3 lightEnergy=scatteredTint*reflection;
-  outc=vec3(1.0)-(vec3(1.0)-outc)*(vec3(1.0)-lightEnergy);
-  float milk=membrane*(.017+.041*uAtmosphere)*(.35+.65*illumination)*(1.0+.55*airBoost);
-  outc=mix(outc,mix(vec3(1.0),tint,.16*colorAmount*(1.0+.60*colorBoost)),milk);
-  outc+=vec3(grain(uv)*(.003+.007*uAtmosphere));
-  outc=softShoulder(outc);
+  // 元の画素のみから光への反応を決める。離れた画素の明るさをコピーしないので、
+  // 建物の輪郭が離れた空に投影されるような二重像も生じない。
+  float luminousResponse=.38+.62*y;
+  vec3 lightTint=mix(vec3(.98,.985,1.0),tint,.28+.48*colorAmount);
+  float light=membrane*uLight*(.04+.19*luminousResponse)*(1.0+.92*lightBoost+.14*airBoost);
+  float milk=membrane*(.025+.045*uAtmosphere)*(1.0+.50*airBoost)*(.40+.60*y);
+  vec3 energy=lightTint*light+mix(vec3(1.0),tint,.27*colorAmount)*milk;
+  // 追加する光は残っている階調にだけ作用する。全面が白く潰れることを避ける。
+  vec3 outc=vec3(1.0)-(vec3(1.0)-film)*exp(-energy);
   gl_FragColor=vec4(clamp(outc,0.0,1.0),1.0);
 }
 `;

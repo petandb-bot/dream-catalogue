@@ -36,3 +36,7 @@ Desktop and other non-iOS browsers use standard PNG downloads (the browser contr
 ## v0.2.8.8 — Edit Headroom
 
 The existing 0–100 LIGHT, ATMOSPHERE and COLOR controls gain progressive headroom above their initial values (70/82/90). HALO extends glow and off-frame light, PRISM strengthens projected spectral light, SMOKE increases vapor density and scattering, and VEIL strengthens continuous chromatic transmission. Bright regions receive less additional light to limit clipping. Initial and lower settings keep their previous rendering; SOURCE COLOR, recipes, save routing and output dimensions are unchanged.
+
+## v0.2.8.9 — Continuous Veil
+
+VEIL is rebuilt around two broad, analytic gradients of transmitted light. No spatial noise, phase wrapping, geometric masks, pixel grain or displaced neighbor sampling is used; the original pixel is sampled once. Recipe-dependent tints and a bounded continuous color/illumination response preserve the photograph's detail and avoid abrupt artificial color boundaries in skies. The EDIT headroom remains available. HALO, SMOKE, PRISM and save behavior are unchanged.
