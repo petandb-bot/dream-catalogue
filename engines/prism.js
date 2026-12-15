@@ -120,7 +120,8 @@ void main(){
   arcs*=gate*(.08+.83*ghost)*(.32+.68*srcGate);
   // 実画像の色を変えるフィルム処理は行わない。光学的な投影部分だけが色を持つ。
   vec3 energy=(separated+bands*.65+arcs*.59)*light*(.36+.75*air);
-  energy*=1.0-.24*uSourceColor;
+  // 分光帯の幅や位置は変えず、投影光のエネルギーを増やす。
+  energy*=(1.22+.06*uLight)*(1.0-.24*uSourceColor);
   vec3 linear=base*base;
   vec3 result=linear+(vec3(1.0)-linear)*(vec3(1.0)-exp(-energy));
   gl_FragColor=vec4(sqrt(clamp(result,0.0,1.0)),1.0);
