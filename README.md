@@ -55,3 +55,9 @@ The original photograph's coordinates, REVEAL recipe generation, EDIT controls, 
 ## v0.2.9.1 — Optical Presence
 
 A small strength-only adjustment to the four independent engines: richer HALO film exposure, greater PRISM projected light energy, slightly denser SMOKE scattering, and more visible VEIL absorption and soft reflection. Optical geometry, source coordinates, recipes, controls, default values and save behavior are unchanged.
+
+## v0.2.9.2 — Irregular Prism / Latent Veil
+
+- PRISM revisits the original optical volumes, vivid color response, uneven diffraction, caustics and oblique light. Radial rainbow rings and regularly spaced spectral ribbons are removed. The source remains undistorted; optical projections are generated from pooled scalar brightness rather than copies of source RGB.
+- VEIL is redesigned around latent exposure: scene metering, broad invisible shadows, selective recovery of dark tones, subdued highlights and complementary shadow/light color responses. It no longer simulates a dyed film or adds a geometrical color veil.
+- HALO and SMOKE, recipes, EDIT controls, preview/export behavior and saving are unchanged from v0.2.9.1.
