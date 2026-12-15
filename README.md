@@ -61,3 +61,10 @@ A small strength-only adjustment to the four independent engines: richer HALO fi
 - PRISM revisits the original optical volumes, vivid color response, uneven diffraction, caustics and oblique light. Radial rainbow rings and regularly spaced spectral ribbons are removed. The source remains undistorted; optical projections are generated from pooled scalar brightness rather than copies of source RGB.
 - VEIL is redesigned around latent exposure: scene metering, broad invisible shadows, selective recovery of dark tones, subdued highlights and complementary shadow/light color responses. It no longer simulates a dyed film or adds a geometrical color veil.
 - HALO and SMOKE, recipes, EDIT controls, preview/export behavior and saving are unchanged from v0.2.9.1.
+
+## v0.2.9.3 — Emulsion, Crossed Exposure & Continuous Vapor
+
+- HALO restores the initial film-color response and stronger halation, with three soft off-frame exposure sources, dispersed scalar-light sampling and a smooth exposure ceiling instead of duplicated photo detail.
+- VEIL adds three distinct REVEAL responses: latent shadow, crossed complementary exposure, and counter-image development in which latent mid/dark tones emerge and highlights recede. Family selection is uniform across an image; all spatial response remains continuous.
+- SMOKE retains the rising vapor and optical density but replaces lattice/hash turbulence with smooth analytic fields and samples fixed-region scalar illumination rather than shifting local photographic brightness. No hard geometric masks or cutoffs.
+- PRISM, recipes, EDIT controls, UI, export and save behavior remain unchanged.

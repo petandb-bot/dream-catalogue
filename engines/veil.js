@@ -73,12 +73,26 @@ void main(){
   float balance=mix(.38,.88,uR0.x);
   // REVEALで影を沈める現像と、暗部に潜む対向露光の比率を変える。
   float reversal=smoothstep(.12,.88,uR2.x);
+  // REVEALごとに露光の関係そのものを選ぶ。画像上の条件分岐やマスクではない。
+  float shadowFamily=1.0-smoothstep(.27,.36,uR0.w);
+  float counterFamily=smoothstep(.62,.72,uR0.w);
+  float crossedFamily=1.0-shadowFamily-counterFamily;
   // 同じシャドウでも暗部に潜む反射像と中間調の減光を分離する。
   float exposure=light*(counter*(.38+1.04*low)*balance-muted*.42)
     -air*muted*(.60+.72*meter)*mix(1.20,.74,reversal);
   float latent=smoothstep(.015,.22,y)*(1.0-smoothstep(.26,.72,y));
   exposure+=light*latent*(.26+.72*shade)*mix(.74,1.50,reversal);
   exposure-=air*high*shade*mix(.18,.60,reversal);
+  // CROSS-LIGHT: 二つの見えない露光が反対方向から交差する。
+  float crossedExposure=light*(shade0*(.48+1.04*low)-shade1*(.42+.78*high))
+    +air*(shade0-shade1)*(.42+.48*middle)-air*high*.16;
+  // COUNTER-IMAGE: 暗部の潜在露光が現れ、明るい階調が静かに引っ込む。
+  float latentCenter=mix(.27,.48,uR2.y);
+  float band=(y-latentCenter)/mix(.25,.37,uR2.z);
+  float latentBand=exp(-band*band);
+  float counterExposure=light*(.28+1.24*latentBand)*(.50+.76*(1.0-shade))
+    -air*high*(.70+1.08*shade)-air*shade*.19;
+  exposure=exposure*shadowFamily+crossedExposure*crossedFamily+counterExposure*counterFamily;
   // 潜在像の暗部と明部の色をそれぞれ独立に現像。光の加算、煙、色膜は使用しない。
   vec3 shadowInk=mix(uC0,uC3,.46+.27*uR1.y);
   vec3 counterInk=mix(vec3(1.0)-shadowInk,vec3(.93,.82,.67),.42+.26*uH1.y);
@@ -86,16 +100,31 @@ void main(){
   vec3 warm=counterInk-vec3(lum(counterInk));
   float shadowResponse=(.34+.66*low)*(.34+.66*shade);
   float lightResponse=(.30+.70*high)*(.43+.57*counter);
-  vec3 dye=(cool*shadowResponse*2.75+warm*lightResponse*1.72)*color*(.48+.85*air);
+  vec3 shadowDye=cool*shadowResponse*2.75+warm*lightResponse*1.72;
+  // 交差する光は相補色を持ち、元画像の明暗との掛け合わせで色が現れる。
+  vec3 crossedDye=warm*shade0*(.55+.90*high)*2.30+cool*shade1*(.62+.88*low)*3.00;
+  // 潜在印画では明部・暗部の色関係を逆にし、単一のフィルター色に固定しない。
+  vec3 counterDye=warm*(.20+.80*low)*2.25+cool*(.16+.84*latentBand)*2.55;
+  // 元写真の色によって潜在色の現れ方を連続的に選ぶ。色境界の一致を強制しない。
+  vec3 opponent=normalize(cool-warm+vec3(.001,-.001,.002));
+  float response=dot(base-vec3(y),opponent);
+  float colorSignal=.5+.5*response/sqrt(response*response+.065);
+  float midBand=(y-mix(.28,.65,uR0.y))/.29;
+  vec3 echo=mix(warm,cool,colorSignal)*exp(-midBand*midBand);
+  crossedDye+=echo*(.45+shade0*.65)*1.15;
+  counterDye+=echo*(.46+counter*.60)*1.40;
+  vec3 dye=(shadowDye*shadowFamily+crossedDye*crossedFamily+counterDye*counterFamily)
+    *color*(.48+.85*air);
   vec3 corrected=latentExposure(base,vec3(exposure)+dye);
   // 暗部の銀塩的な階調: 輝度にだけ反応し、重いベタ塗りにならない。
   float toe=(.022+.090*uLight)*air*low*(.23+.77*counter)*mix(.68,1.38,reversal);
+  toe*=1.0+counterFamily*.85;
   corrected=mix(corrected,mix(vec3(.38),shadowInk,.72*color),toe);
   // 見えない対向露光は明部をわずかに抑え、暗部だけに色のある光を残す。
-  float shoulder=high*shade*air*(.03+.045*light);
+  float shoulder=high*shade*air*(.03+.045*light+.16*counterFamily);
   corrected=mix(corrected,corrected*mix(vec3(.92),counterInk,.36*color),shoulder);
   // 明部の色だけを少し閉じ、暗部の色が潜在像として浮かぶ。
-  float colorHold=1.0-.32*color*high*shade*air;
+  float colorHold=1.0-(.32+.24*counterFamily)*color*high*shade*air;
   corrected=mix(vec3(lum(corrected)),corrected,colorHold);
   gl_FragColor=vec4(clamp(corrected,0.0,1.0),1.0);
 }

@@ -27,17 +27,29 @@ float lum(vec3 x){return dot(x,vec3(.2126,.7152,.0722));}
 vec3 tex(vec2 uv){return texture2D(uTex,clamp(uv,0.0,1.0)).rgb;}
 float highlight(vec2 uv,float threshold){
   float y=lum(tex(uv));
-  return smoothstep(threshold-.12,threshold+.13,y)*pow(y,1.7);
+  return smoothstep(threshold-.085,threshold+.12,y)*pow(max(y,0.0),1.75);
 }
-// 近接するハイライトの光量だけを読む。元画像のRGBを混ぜ直さない。
+// 明るさのみを円盤内の分散した地点で集める。少数の離れたRGBコピーは作らない。
 float latentLight(vec2 uv,float radius,float threshold){
   vec2 r=radius*min(uResolution.x,uResolution.y)/uResolution;
-  float s=highlight(uv,threshold)*.18;
-  s+=(highlight(uv+r*vec2(1.,0.),threshold)+highlight(uv-r*vec2(1.,0.),threshold)
-     +highlight(uv+r*vec2(0.,1.),threshold)+highlight(uv-r*vec2(0.,1.),threshold))*.115;
-  s+=(highlight(uv+r*vec2(.70,.70),threshold)+highlight(uv-r*vec2(.70,.70),threshold)
-     +highlight(uv+r*vec2(.70,-.70),threshold)+highlight(uv-r*vec2(.70,-.70),threshold))*.09;
-  return s;
+  float sum=highlight(uv,threshold)*.8,weight=.8;
+  for(int i=0;i<18;i++){
+    float k=float(i)+.5;
+    float d=sqrt(k/18.0);
+    float a=k*2.39996323;
+    float w=exp(-d*d*2.4);
+    sum+=highlight(uv+r*d*vec2(cos(a),sin(a)),threshold)*w;
+    weight+=w;
+  }
+  return sum/weight;
+}
+// 初期版の画面外からの露光を、輪郭のない緩い光束として再現する。
+float exposureRay(vec2 p,vec2 source,float angle,float width,float falloff){
+  vec2 v=p-source;float c=cos(angle),s=sin(angle);
+  vec2 q=vec2(v.x*c+v.y*s,-v.x*s+v.y*c);
+  float w=width+max(q.x,0.0)*.16;
+  float cross=q.y/w;
+  return exp(-cross*cross)*smoothstep(-.18,.10,q.x)*exp(-max(q.x,0.0)*falloff);
 }
 float grain(vec2 uv){
   vec2 p=fract(floor(uv*uResolution)*vec2(123.34,345.45)+uSeed*.071);
@@ -108,41 +120,50 @@ vec3 sourceColorMix(vec3 base,vec3 graded){
 void main(){
   vec2 uv=vTexCoord;vec3 base=tex(uv);
   if(max(max(uLight,uAtmosphere),uColor)<=0.0){gl_FragColor=vec4(base,1.0);return;}
-  // HALOだけが感光材の階調・色の変化を主役にする。
-  float light=pow(uLight,1.10)*(1.0+.36*pow(uLight,5.0));
-  float air=pow(uAtmosphere,1.22)*(1.0+.38*pow(uAtmosphere,6.0));
-  float chemistry=min(1.0,uColor*mix(.80,1.10,uR0.y));
-  vec3 graded=sourceColorMix(base,filmResponse(base,chemistry));
-  graded=clamp(graded,0.0,1.0);
+  // 初期版の色彩変換を回復し、光量と感光材の色応答を独立に調整する。
+  float light=uLight*(.94+.43*pow(uLight,4.0));
+  float air=uAtmosphere*(.91+.42*pow(uAtmosphere,5.0));
+  float chemistry=sat(uColor*1.18);
+  vec3 graded=clamp(sourceColorMix(base,filmResponse(base,chemistry)),0.0,1.0);
 
-  float threshold=mix(.83,.48,uLight);
-  float nearLight=latentLight(uv,mix(.004,.012,uH0.y),threshold);
-  float midLight=latentLight(uv,mix(.015,.035,uH0.z)*(.72+.52*air),threshold-.045);
-  float farLight=latentLight(uv,mix(.045,.100,uH1.w)*(.70+.65*air),threshold-.10);
+  float threshold=mix(.81,.51,uLight);
+  float nearLight=latentLight(uv,mix(.004,.010,uH0.y),threshold);
+  float midLight=latentLight(uv,mix(.014,.031,uH0.z)*(.84+.35*air),threshold-.040);
+  float farLight=latentLight(uv,mix(.030,.065,uH1.w)*(.82+.32*air),threshold-.080);
   float local=highlight(uv,threshold);
-  // 暗い部分へ伸びるハレーション: 光源の周囲の光量差が大きいほど強い。
   float surround=max(0.0,midLight-local*.40);
-  float haloDepth=nearLight*.78+midLight*.65+farLight*.22;
-  vec3 warm=mix(vec3(1.0,.42,.22),vec3(1.0,.62,.48),uH1.y);
-  vec3 cool=mix(vec3(.54,.76,1.0),vec3(.83,.58,1.0),uH2.x);
-  vec3 stock=mix(warm,cool,uH0.w);
-  vec3 haloTint=mix(vec3(.99,.98,.96),stock,.24+.72*uColor);
-  vec3 coreTint=mix(vec3(1.0),mix(uC2,vec3(1.0,.93,.78),.60),uColor*.48);
-  vec3 exposure=coreTint*(nearLight*.65+local*.25)*light;
-  exposure+=haloTint*(haloDepth*.78+surround*.40)*light*(.48+.72*air);
+  float haloDepth=nearLight*.69+midLight*.94+farLight*.60;
+  // 初期版の寒色・暖色の感光色を戻し、白い中心から色のある残光へつなげる。
+  vec3 cool=mix(vec3(.56,.80,1.0),vec3(.72,.62,1.0),uH2.x);
+  vec3 warm=mix(vec3(1.0,.70,.82),vec3(1.0,.84,.54),uH1.y);
+  vec3 stock=mix(cool,warm,uH0.w);
+  vec3 haloTint=mix(vec3(.99,.98,.96),stock,.25+.75*uColor);
+  vec3 coreTint=mix(vec3(1.0),mix(uC2,vec3(1.0,.93,.78),.60),uColor*.40);
+  vec3 exposure=coreTint*(nearLight*.62+local*.30)*light;
+  exposure+=haloTint*(haloDepth*.95+surround*.48)*light*(.63+.87*air);
 
-  // 画面外から入る感光漏れは一つの幅広い光。分光帯や煙の筋を作らない。
-  float side=step(.5,uR0.x);
-  vec2 origin=vec2(mix(-.13,1.13,side),mix(.10,.90,uH2.z));
-  vec2 q=(uv-origin)*vec2(1.0,.83);
-  float leak=exp(-dot(q,q)/mix(.15,.42,uH0.z));
-  float leakStrength=mix(.06,.51,pow(uR0.w,1.75));
-  exposure+=haloTint*leak*air*light*leakStrength;
-  // 感光量のみを増やし、光の形や広がりは維持する。
-  exposure*=1.18+.06*uLight;
-  // 感光の飽和。光を段階的に白へ寄せるのではなく、残存階調に露光を加える。
+  // 同じ色の残光が左・上・右から入る。PRISMの分離色帯とは別の露光現象。
+  vec2 o0=vec2(-.13,mix(.10,.90,uH0.x));
+  vec2 o1=vec2(mix(.12,.88,uH1.x),-.13);
+  vec2 o2=vec2(1.13,mix(.08,.92,uH2.z));
+  float r0=exposureRay(uv,o0,mix(-.30,.32,uH1.z),mix(.070,.154,uH0.w),mix(.57,1.50,uH2.y));
+  float r1=exposureRay(uv,o1,mix(.95,1.65,uH2.x),mix(.060,.132,uH1.y),mix(.48,1.36,uH0.z));
+  float r2=exposureRay(uv,o2,mix(2.78,3.46,uH2.w),mix(.058,.146,uH1.w),mix(.58,1.48,uH0.y));
+  float rays=(r0*.76+r1*.63+r2*.60)*light*air;
+  vec3 rayCol=mix(mix(vec3(.72,.92,1.0),vec3(1.0,.66,.86),uH2.z),vec3(1.0,.92,.62),uH2.w*.34);
+  rayCol=mix(vec3(.98),rayCol,.22+.78*uColor);
+  exposure+=rayCol*rays*(.43+.30*uColor);
+
+  // 緩い感光漏れと強い光の白い芯。強度が上がっても階調は指数的に飽和する。
+  vec2 q=uv-mix(o0,o2,step(.5,uR0.x));
+  float leak=exp(-dot(q,q)/mix(.14,.38,uH0.z));
+  exposure+=haloTint*leak*air*light*mix(.05,.24,uR0.w);
+  // 露光値の上端だけを緩やかに圧縮し、空や明るい肌を真っ白にしない。
+  exposure=exposure/(vec3(1.0)+exposure*.24);
   vec3 outc=vec3(1.0)-(vec3(1.0)-graded)*exp(-max(exposure,vec3(0.0)));
-  outc+=vec3(grain(uv)*(.006+.010*uAtmosphere)*max(uLight,uColor));
+  float shoulder=1.0-exp(-(nearLight*.10+midLight*.15+farLight*.20)*light*(.75+.48*air));
+  outc=mix(outc,vec3(1.0),shoulder*.54);
+  outc+=vec3(grain(uv)*(.008+.014*uAtmosphere)*max(uLight,uColor));
   gl_FragColor=vec4(clamp(outc,0.0,1.0),1.0);
 }
 `;
