@@ -194,7 +194,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.9.2','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.9.3','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -234,7 +234,7 @@ test('all modes preserve the photo coordinates and only displace scalar illumina
   assert.match(t.HALO_FRAG,/float y=lum\(tex\(uv\)\)/);
   assert.match(t.PRISM_FRAG,/float y=lum\(tex\(uv\)\)/);
   assert.match(t.SMOKE_FRAG,/float diffuseLight\(/);
-  assert.match(t.SMOKE_FRAG,/lum\(texM\(/);
+  assert.match(t.SMOKE_FRAG,/lum\(tex\(anchor/);
   assert.equal((t.VEIL_FRAG.match(/texture2D\(/g)||[]).length,1);
   assert.match(t.VEIL_FRAG,/texture2D\(uTex,clamp\(uv,0.0,1.0\)\)/);
   assert.match(t.VEIL_FRAG,/float meteredLight\(/);
@@ -259,6 +259,36 @@ test('HALO is halation; PRISM is irregular refraction; SMOKE is scatter; VEIL is
   assert.match(t.SMOKE_FRAG,/base\*transmission\+scattered\*\(1.0-transmission\)/);
   assert.match(t.PRISM_FRAG,/vec3 scene=prismSourceColor\(base,prismColorResponse/);
   assert.match(t.VEIL_FRAG,/vec3 corrected=latentExposure\(base,/);
+});
+
+test('HALO restores stronger initial chemistry and three outside-frame exposures without shifted RGB',()=>{
+  const {t}=harness();
+  const shader=t.HALO_FRAG.replace(/\/\/[^\n]*/g,'');
+  assert.match(shader,/float chemistry=sat\(uColor\*1.18\)/);
+  assert.equal((shader.match(/float r[012]=exposureRay\(/g)||[]).length,3);
+  assert.match(shader,/float sum=highlight\(uv,threshold\)/);
+  assert.match(shader,/sum\+=highlight\(uv\+r\*d/);
+  assert.doesNotMatch(shader,/vec3 (?:blurWide|warped)|sampleBlur12|texM\(/);
+});
+
+test('SMOKE has continuous vapor fields and fixed scalar light metering, without lattice masks or shifted image edges',()=>{
+  const {t}=harness();
+  const shader=t.SMOKE_FRAG.replace(/\/\/[^\n]*/g,'');
+  assert.match(shader,/float vaporField\(vec2 p\)/);
+  assert.doesNotMatch(shader,/\b(?:fract|floor|mod|step|hash21|noise2|fbm4|mirrorUV|texM)\s*\(/);
+  assert.equal((shader.match(/texture2D\(/g)||[]).length,1);
+  assert.match(shader,/return mix\(mix\(a,b,uv.x\),mix\(c,d,uv.x\),uv.y\)/);
+  assert.match(shader,/float softCeiling=radiance-/);
+});
+
+test('VEIL combines independent REVEAL-wide shadow, crossed-light and counter-exposure families',()=>{
+  const {t}=harness();
+  const shader=t.VEIL_FRAG;
+  assert.match(shader,/float shadowFamily=1.0-smoothstep\(\.27,\.36,uR0.w\)/);
+  assert.match(shader,/float counterFamily=smoothstep\(\.62,\.72,uR0.w\)/);
+  assert.match(shader,/float crossedFamily=1.0-shadowFamily-counterFamily/);
+  assert.match(shader,/exposure=exposure\*shadowFamily\+crossedExposure\*crossedFamily\+counterExposure\*counterFamily/);
+  assert.match(shader,/shadowDye\*shadowFamily\+crossedDye\*crossedFamily\+counterDye\*counterFamily/);
 });
 
 test('PRISM retains three optical volumes, irregular sheets and caustics without radial rings',()=>{
