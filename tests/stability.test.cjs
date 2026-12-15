@@ -194,7 +194,7 @@ test('service worker deletes only old Dream Catalogue caches and ignores unrelat
   const cache={match:async()=>undefined,put:async(...args)=>put.push(args),addAll:async()=>{}};
   const self={registration:{scope},location:new URL(scope),clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(k,fn)=>handlers[k]=fn};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),{self,URL,Set,Response,console,caches:{
-    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.9.1','another-project'],delete:async k=>deleted.push(k)
+    open:async()=>cache,keys:async()=>['dream-catalogue-v0.2.11','dream-catalogue-v0.2.9.2','another-project'],delete:async k=>deleted.push(k)
   },fetch:async()=>({ok:false,status:404})});
   let promise;
   handlers.activate({waitUntil:p=>promise=p});await promise;
@@ -236,16 +236,18 @@ test('all modes preserve the photo coordinates and only displace scalar illumina
   assert.match(t.SMOKE_FRAG,/float diffuseLight\(/);
   assert.match(t.SMOKE_FRAG,/lum\(texM\(/);
   assert.equal((t.VEIL_FRAG.match(/texture2D\(/g)||[]).length,1);
-  assert.match(t.VEIL_FRAG,/texture2D\(uTex,uv\)/);
+  assert.match(t.VEIL_FRAG,/texture2D\(uTex,clamp\(uv,0.0,1.0\)\)/);
+  assert.match(t.VEIL_FRAG,/float meteredLight\(/);
+  assert.match(t.VEIL_FRAG,/lum\(tex\(anchor/);
 });
 
-test('HALO is film chemistry; PRISM is dispersed light; SMOKE is scatter; VEIL is absorption',()=>{
+test('HALO is halation; PRISM is irregular refraction; SMOKE is scatter; VEIL is latent exposure',()=>{
   const {t}=harness();
   const exclusive={
     HALO:['filmResponse','latentLight','sourceColorMix'],
-    PRISM:['dispersedLight','wavelength','spectralRibbon'],
+    PRISM:['dispersedLight','wavelength','opticalVolume','diffractionSheet','causticField'],
     SMOKE:['smokeTrail','transmission','forwardScatter'],
-    VEIL:['veilRamp','absorption','thickness']
+    VEIL:['invisibleShadow','latentExposure','illuminationField']
   };
   for(const mode of modes){
     const shader=t[mode+'_FRAG'];
@@ -255,16 +257,31 @@ test('HALO is film chemistry; PRISM is dispersed light; SMOKE is scatter; VEIL i
     }
   }
   assert.match(t.SMOKE_FRAG,/base\*transmission\+scattered\*\(1.0-transmission\)/);
-  assert.match(t.PRISM_FRAG,/vec3 linear=base\*base/);
-  assert.match(t.VEIL_FRAG,/exp\(-absorption\*/);
+  assert.match(t.PRISM_FRAG,/vec3 scene=prismSourceColor\(base,prismColorResponse/);
+  assert.match(t.VEIL_FRAG,/vec3 corrected=latentExposure\(base,/);
 });
 
-test('VEIL uses continuous, nonperiodic transmission without geometry or coordinate remapping',()=>{
+test('PRISM retains three optical volumes, irregular sheets and caustics without radial rings',()=>{
+  const {t}=harness();
+  const shader=t.PRISM_FRAG.replace(/\/\/[^\n]*/g,'');
+  assert.equal((shader.match(/float z[012]=opticalVolume\(/g)||[]).length,3);
+  assert.equal((shader.match(/float f[012]=diffractionSheet\(/g)||[]).length,3);
+  assert.equal((shader.match(/float k[012]=causticField\(/g)||[]).length,3);
+  assert.doesNotMatch(shader,/\b(?:prismArc|arcGlow|spectralRibbon|ringBright|length)\s*\(/);
+  assert.doesNotMatch(shader,/\b(?:refr0|refr1|refr2|warped|texM)\b/);
+  assert.match(shader,/float opticalSource\(vec2 uv\)\{float y=lum\(tex\(uv\)\)/);
+  assert.match(shader,/float l0=dispersedLight\(c0/);
+});
+
+test('VEIL uses continuous tonal remapping and scene metering, not procedural boundaries or masking',()=>{
   const {t}=harness();
   const shader=t.VEIL_FRAG.replace(/\/\/[^\n]*/g,'');
-  assert.doesNotMatch(shader,/\b(?:fract|floor|mod|step|smoothstep|hash21|noise2|fbm4|grain|mirrorUV|diffuseLight|arcGlow|interferenceGain|spectralColor|fold0|lensC0|blob)\s*\(/);
-  assert.doesNotMatch(shader,/\bphase\b/);
-  assert.match(shader,/return \.5\+\.5\*x\/sqrt\(x\*x\+width\*width\)/);
+  assert.doesNotMatch(shader,/\b(?:fract|floor|mod|step|hash21|noise2|fbm4|grain|mirrorUV|arcGlow|interferenceGain|spectralColor|fold0|lensC0|blob)\s*\(/);
+  assert.doesNotMatch(shader,/\b(?:phase|veilRamp|thickness|absorption)\b/);
+  assert.match(shader,/float shade=1.0-exp\(-shade0\*1.24-shade1\*\.77\)/);
+  assert.match(shader,/return base\*gain\/\(vec3\(1.0\)\+base\*\(gain-vec3\(1.0\)\)\)/);
+  assert.match(shader,/float colorHold=1.0-/);
+  assert.match(shader,/float low=1.0-smoothstep\(\.10,\.68,y\)/);
 });
 
 test('HALO and PRISM receive existing recipe families and palettes, without changing the uniform bindings',()=>{
