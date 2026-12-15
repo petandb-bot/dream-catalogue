@@ -51,3 +51,7 @@ Each mode now has its own shader module under `engines/` and its own light, atmo
 - VEIL: continuous chromatic absorption and soft reflection through a translucent film, without procedural edges or cell masks.
 
 The original photograph's coordinates, REVEAL recipe generation, EDIT controls, source-color control, preview/export sizes, PNG saving and stability protections remain. Earlier releases remain in Git history. Run `node --test tests/stability.test.cjs` for regression checks.
+
+## v0.2.9.1 — Optical Presence
+
+A small strength-only adjustment to the four independent engines: richer HALO film exposure, greater PRISM projected light energy, slightly denser SMOKE scattering, and more visible VEIL absorption and soft reflection. Optical geometry, source coordinates, recipes, controls, default values and save behavior are unchanged.

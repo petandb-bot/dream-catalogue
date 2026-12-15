@@ -45,10 +45,10 @@ void main(){
   vec3 tint=mix(cool,warm,.10+.80*b);
   // 染料に浸した透明な膜。波長による吸収の差が、透過した写真へ色を残す。
   vec3 absorption=(vec3(1.0)-tint)*color;
-  vec3 transmission=exp(-absorption*thickness*.98);
+  vec3 transmission=exp(-absorption*thickness*1.21);
   vec3 filtered=base*transmission;
   // 透過面の淡い反射。発光や煙を作らず、薄い色の膜を通した感触だけを与える。
-  float reflection=(1.0-exp(-thickness))*(.035+.23*light)*(.62+.38*b);
+  float reflection=(1.0-exp(-thickness))*(.04+.27*light)*(.62+.38*b);
   vec3 reflected=mix(vec3(.83,.84,.86),tint,.40+.40*uColor);
   vec3 result=mix(filtered,reflected,reflection);
   gl_FragColor=vec4(clamp(result,0.0,1.0),1.0);

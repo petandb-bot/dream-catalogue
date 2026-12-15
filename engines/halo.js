@@ -111,7 +111,7 @@ void main(){
   // HALOだけが感光材の階調・色の変化を主役にする。
   float light=pow(uLight,1.10)*(1.0+.36*pow(uLight,5.0));
   float air=pow(uAtmosphere,1.22)*(1.0+.38*pow(uAtmosphere,6.0));
-  float chemistry=uColor*mix(.72,1.0,uR0.y);
+  float chemistry=min(1.0,uColor*mix(.80,1.10,uR0.y));
   vec3 graded=sourceColorMix(base,filmResponse(base,chemistry));
   graded=clamp(graded,0.0,1.0);
 
@@ -138,6 +138,8 @@ void main(){
   float leak=exp(-dot(q,q)/mix(.15,.42,uH0.z));
   float leakStrength=mix(.06,.51,pow(uR0.w,1.75));
   exposure+=haloTint*leak*air*light*leakStrength;
+  // 感光量のみを増やし、光の形や広がりは維持する。
+  exposure*=1.18+.06*uLight;
   // 感光の飽和。光を段階的に白へ寄せるのではなく、残存階調に露光を加える。
   vec3 outc=vec3(1.0)-(vec3(1.0)-graded)*exp(-max(exposure,vec3(0.0)));
   outc+=vec3(grain(uv)*(.006+.010*uAtmosphere)*max(uLight,uColor));
