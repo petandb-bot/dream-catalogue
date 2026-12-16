@@ -93,6 +93,9 @@ void main(){
   float counterExposure=light*(.28+1.24*latentBand)*(.50+.76*(1.0-shade))
     -air*high*(.70+1.08*shade)-air*shade*.19;
   exposure=exposure*shadowFamily+crossedExposure*crossedFamily+counterExposure*counterFamily;
+  // 単なる色被せではなく、各潜在露光の明暗の変化を大胆にする。
+  // すでに強い潜在露光は滑らかに増幅を抑え、明暗の過反転を防ぐ。
+  exposure*=1.0+.52/(1.0+.46*exposure*exposure);
   // 潜在像の暗部と明部の色をそれぞれ独立に現像。光の加算、煙、色膜は使用しない。
   vec3 shadowInk=mix(uC0,uC3,.46+.27*uR1.y);
   vec3 counterInk=mix(vec3(1.0)-shadowInk,vec3(.93,.82,.67),.42+.26*uH1.y);
@@ -115,13 +118,14 @@ void main(){
   counterDye+=echo*(.46+counter*.60)*1.40;
   vec3 dye=(shadowDye*shadowFamily+crossedDye*crossedFamily+counterDye*counterFamily)
     *color*(.48+.85*air);
+  dye*=1.0+.43/(1.0+.35*dot(dye,dye));
   vec3 corrected=latentExposure(base,vec3(exposure)+dye);
   // 暗部の銀塩的な階調: 輝度にだけ反応し、重いベタ塗りにならない。
   float toe=(.022+.090*uLight)*air*low*(.23+.77*counter)*mix(.68,1.38,reversal);
   toe*=1.0+counterFamily*.85;
   corrected=mix(corrected,mix(vec3(.38),shadowInk,.72*color),toe);
   // 見えない対向露光は明部をわずかに抑え、暗部だけに色のある光を残す。
-  float shoulder=high*shade*air*(.03+.045*light+.16*counterFamily);
+  float shoulder=high*shade*air*(.04+.058*light+.19*counterFamily);
   corrected=mix(corrected,corrected*mix(vec3(.92),counterInk,.36*color),shoulder);
   // 明部の色だけを少し閉じ、暗部の色が潜在像として浮かぶ。
   float colorHold=1.0-(.32+.24*counterFamily)*color*high*shade*air;

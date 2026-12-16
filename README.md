@@ -68,3 +68,7 @@ A small strength-only adjustment to the four independent engines: richer HALO fi
 - VEIL adds three distinct REVEAL responses: latent shadow, crossed complementary exposure, and counter-image development in which latent mid/dark tones emerge and highlights recede. Family selection is uniform across an image; all spatial response remains continuous.
 - SMOKE retains the rising vapor and optical density but replaces lattice/hash turbulence with smooth analytic fields and samples fixed-region scalar illumination rather than shifting local photographic brightness. No hard geometric masks or cutoffs.
 - PRISM, recipes, EDIT controls, UI, export and save behavior remain unchanged.
+
+## v0.2.9.4 — Expressive Optics
+
+Strengthen each existing engine without changing its optical geometry or recipe: HALO gains stronger residual exposure and off-frame light, PRISM more vivid local spectral concentration, SMOKE deeper vapor and internal scattering, and VEIL stronger latent tonal/chromatic separation with smooth limits at high response. The original photograph is never geometrically transformed. Default controls, REVEAL, UI, saving and export are unchanged.

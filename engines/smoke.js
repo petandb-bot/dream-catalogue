@@ -77,15 +77,16 @@ void main(){
   float illumination=diffuseLight(uv);
 
   // 光学深度を少し増やすが、濃い煙の透過階調は残す。
-  float depth=density*(.51+1.57*air)+floorFog*.38;
+  // 光学深度を高めつつ、陰のある部分を残して煙全体の濃淡を強くする。
+  float depth=density*(.68+1.78*air)+floorFog*.45;
   float transmission=exp(-depth);
   // 煙の色はごく弱い暖色・寒色。虹や光漏れとは別の物理応答にする。
   vec3 neutral=mix(vec3(.87,.94,1.0),vec3(1.0,.955,.85),uR0.y);
   neutral=mix(vec3(.965),neutral,uColor*(.72+.28*uColor)*(1.0-.35*uSourceColor));
-  float lit=.27+.32*sqrt(illumination)+.27*light;
-  float internalShadow=(1.0-smoothstep(.26,.78,curl))*(.18+.12*air);
+  float lit=.28+.35*sqrt(illumination)+.30*light;
+  float internalShadow=(1.0-smoothstep(.26,.78,curl))*(.23+.17*air);
   lit*=1.0-internalShadow;
-  float forwardScatter=pow(density,1.35)*(.10+.29*light)*(.38+.62*illumination);
+  float forwardScatter=pow(density,1.35)*(.12+.37*light)*(.38+.62*illumination);
   // 色光を画面へ加える代わりに、元の光の透過と煙内部の散乱を計算。
   float radiance=lit+forwardScatter;
   float excess=radiance-.98;
