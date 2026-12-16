@@ -146,7 +146,7 @@ void main(){
   float light=uLight*(.92+.45*pow(uLight,3.0));
   float air=uAtmosphere*(.78+.40*pow(uAtmosphere,2.0));
   float color=uColor*(1.0-.70*uSourceColor);
-  vec3 scene=prismSourceColor(base,prismColorResponse(base,uColor*.82));
+  vec3 scene=prismSourceColor(base,prismColorResponse(base,uColor*.96));
   scene=clamp(scene,0.0,1.0);
   vec2 scale=min(uResolution.x,uResolution.y)/uResolution;
   vec2 p=(uv-.5)/scale;
@@ -174,7 +174,7 @@ void main(){
   vec3 t2=mix(vec3(.94),mix(wavelength(uH2.z+.72+n2*.38),uC2,.07),pow(uColor,.72));
   // 被写体の元の色を空間的にずらさず、屈折光の色による透過の差を局所的に作る。
   vec3 chroma=(t0-vec3(lum(t0)))*z0+(t1-vec3(lum(t1)))*z1+(t2-vec3(lum(t2)))*z2;
-  vec3 gain=exp(chroma*color*(.68+.60*air));
+  vec3 gain=exp(chroma*color*(.91+.81*air));
   vec3 filtered=scene*gain/(vec3(1.0)+scene*(gain-vec3(1.0)));
   float f0=diffractionSheet(q0,uH1.z*6.28,.041+.036*uH0.w,1.0)*z0;
   float f1=diffractionSheet(q1,uH2.w*6.28,.037+.031*uH2.z,.8)*z1;
@@ -186,9 +186,9 @@ void main(){
   float family=uR0.x;
   float sheetWeight=mix(.64,1.28,smoothstep(.12,.65,family));
   float causticWeight=mix(1.40,.70,smoothstep(.22,.82,family));
-  vec3 energy=t0*(.23+.78*l0)*(z0*.13+f0*1.34*sheetWeight+k0*1.34*causticWeight);
-  energy+=t1*(.23+.78*l1)*(z1*.11+f1*1.20*sheetWeight+k1*1.21*causticWeight);
-  energy+=t2*(.23+.78*l2)*(z2*.10+f2*1.02*sheetWeight+k2*1.11*causticWeight);
+  vec3 energy=t0*(.23+.78*l0)*(z0*.16+f0*1.83*sheetWeight+k0*1.79*causticWeight);
+  energy+=t1*(.23+.78*l1)*(z1*.14+f1*1.64*sheetWeight+k1*1.63*causticWeight);
+  energy+=t2*(.23+.78*l2)*(z2*.13+f2*1.39*sheetWeight+k2*1.50*causticWeight);
   // 画面外の光が斜めから差す。細い線を並べず、角度・色・幅の違う淡い投影光を使う。
   float side=step(.5,uH2.z);
   vec2 source=(vec2(mix(-.16,1.16,side),mix(.06,.94,uH0.x))-.5)/scale;
@@ -196,9 +196,9 @@ void main(){
   float angle=atan(aim.y,aim.x);
   float ray0=obliqueLight(p,source,angle+mix(-.26,.12,uH1.x),mix(.065,.14,uH0.w),uSeed*.031);
   float ray1=obliqueLight(p,source,angle+mix(.20,.55,uH2.x),mix(.04,.09,uH1.y),uSeed*.017+6.0);
-  energy+=(t0*ray0*.24+t2*ray1*.13)*(.55+.45*max(max(l0,l1),l2))*air;
+  energy+=(t0*ray0*.34+t2*ray1*.19)*(.55+.45*max(max(l0,l1),l2))*air;
   float hi=smoothstep(.42,.88,lum(base));
-  energy+=(t0*z0+t1*z1+t2*z2)*hi*.14;
+  energy+=(t0*z0+t1*z1+t2*z2)*hi*.18;
   energy*=light*(.48+.70*air)*(1.0-.18*uSourceColor);
   // 曝光は緩やかに飽和させ、既存の写真の階調を保持する。
   vec3 result=vec3(1.0)-(vec3(1.0)-filtered)*exp(-max(energy,vec3(0.0)));

@@ -139,8 +139,8 @@ void main(){
   vec3 stock=mix(cool,warm,uH0.w);
   vec3 haloTint=mix(vec3(.99,.98,.96),stock,.25+.75*uColor);
   vec3 coreTint=mix(vec3(1.0),mix(uC2,vec3(1.0,.93,.78),.60),uColor*.40);
-  vec3 exposure=coreTint*(nearLight*.62+local*.30)*light;
-  exposure+=haloTint*(haloDepth*.95+surround*.48)*light*(.63+.87*air);
+  vec3 exposure=coreTint*(nearLight*.74+local*.33)*light;
+  exposure+=haloTint*(haloDepth*1.18+surround*.63)*light*(.66+.96*air);
 
   // 同じ色の残光が左・上・右から入る。PRISMの分離色帯とは別の露光現象。
   vec2 o0=vec2(-.13,mix(.10,.90,uH0.x));
@@ -152,12 +152,13 @@ void main(){
   float rays=(r0*.76+r1*.63+r2*.60)*light*air;
   vec3 rayCol=mix(mix(vec3(.72,.92,1.0),vec3(1.0,.66,.86),uH2.z),vec3(1.0,.92,.62),uH2.w*.34);
   rayCol=mix(vec3(.98),rayCol,.22+.78*uColor);
-  exposure+=rayCol*rays*(.43+.30*uColor);
+  // 画面外の色光にも、元写真の明所に依存しない十分な露光量を持たせる。
+  exposure+=rayCol*rays*(.62+.40*uColor);
 
   // 緩い感光漏れと強い光の白い芯。強度が上がっても階調は指数的に飽和する。
   vec2 q=uv-mix(o0,o2,step(.5,uR0.x));
   float leak=exp(-dot(q,q)/mix(.14,.38,uH0.z));
-  exposure+=haloTint*leak*air*light*mix(.05,.24,uR0.w);
+  exposure+=haloTint*leak*air*light*mix(.09,.36,uR0.w);
   // 露光値の上端だけを緩やかに圧縮し、空や明るい肌を真っ白にしない。
   exposure=exposure/(vec3(1.0)+exposure*.24);
   vec3 outc=vec3(1.0)-(vec3(1.0)-graded)*exp(-max(exposure,vec3(0.0)));
